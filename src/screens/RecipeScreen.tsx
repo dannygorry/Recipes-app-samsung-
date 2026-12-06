@@ -73,7 +73,7 @@ export function RecipeScreen({ recipe, onBack, onMakeRecipe, onDelete, onSetting
       >
         {/* Hero */}
         <View style={{ height: heroHeight }}>
-          <Thumb uri={recipe.thumbnailUrl} style={StyleSheet.absoluteFill} iconSize={72} />
+          <Thumb uri={recipe.photoUri ?? recipe.thumbnailUrl} style={StyleSheet.absoluteFill} iconSize={72} />
           <Shade />
           <View style={[styles.heroText, { bottom: r ? 56 : 24 }]}>
             <Label style={[textOnImage, { opacity: 0.85 }]} numberOfLines={1}>

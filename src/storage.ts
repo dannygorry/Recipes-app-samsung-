@@ -17,7 +17,8 @@ export type Recipe = {
   progress?: string; // current step while processing
   author?: string;
   thumbnailUrl?: string;
-  recipe?: Omit<ExtractedRecipe, 'isRecipe'>;
+  photoUri?: string; // still of the finished dish picked from the video, saved on the phone
+  recipe?: Omit<ExtractedRecipe, 'isRecipe' | 'photoFrame'>;
 };
 
 const KEY = 'recipes:v1';

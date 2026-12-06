@@ -22,5 +22,16 @@ class AudioExtractModule : Module() {
         "sourceChannels" to result.sourceChannels,
       )
     }
+
+    // Saves JPEG stills spread through the video, so one can be used as the recipe's photo.
+    AsyncFunction("extractFramesAsync") { inputUri: String, outputDirUri: String, fractions: List<Double>, maxSize: Int ->
+      val input = File(Uri.parse(inputUri).path ?: inputUri)
+      val outputDir = File(Uri.parse(outputDirUri).path ?: outputDirUri)
+      val (durationMs, frames) = FrameExtractor.extract(input, outputDir, fractions, maxSize)
+      mapOf(
+        "durationMs" to durationMs,
+        "frames" to frames.map { mapOf("uri" to Uri.fromFile(it.file).toString(), "timeMs" to it.timeMs) },
+      )
+    }
   }
 }

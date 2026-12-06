@@ -96,8 +96,8 @@ export function SettingsScreen({ onBack, onKeySaved }: Props) {
           <Label style={{ fontSize: 16 }}>Your data</Label>
         </View>
         <Body muted style={{ fontSize: 14, lineHeight: 21, marginTop: 12 }}>
-          Recipes are stored only on this phone. Videos are listened to on the phone and deleted straight after; only
-          the caption and what was said are sent to Claude.
+          Recipes and their photos are stored only on this phone. Videos are processed on the phone and deleted
+          straight after. Claude gets the caption, what was said and a few stills from the video.
         </Body>
       </Card>
     </ScrollView>

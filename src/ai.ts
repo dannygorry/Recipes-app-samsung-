@@ -10,6 +10,13 @@ const RecipeSchema = z.object({
   ingredients: z.array(z.string()).describe('One per line, with the amount first, e.g. "2 tbsp olive oil".'),
   steps: z.array(z.string()),
   notes: z.string().nullable().describe('Tips or substitutions from the post. Null if none.'),
+  photoFrame: z
+    .number()
+    .int()
+    .nullable()
+    .describe(
+      'Number of the video still that best shows the finished dish, cooked and ready to eat. Null if no still clearly shows it.',
+    ),
   filledGaps: z
     .boolean()
     .describe('True if you had to guess amounts, ingredients or steps that the text did not state.'),
@@ -23,6 +30,9 @@ The caption may be short, full of hashtags and emojis, or written casually. The 
 speech recognition, so expect misheard words (especially ingredient names and numbers), no speaker labels,
 and lyrics from background music; use common sense and the caption to correct them.
 When the caption and transcript disagree, prefer the caption for amounts and the transcript for method.
+You may also get numbered stills from the video. Use them to check ingredients and steps, and pick the still
+that best shows the finished dish (cooked, plated or served) for the recipe's photo. Don't pick a still of raw
+ingredients, a half-cooked pan, someone talking, or one that is mostly text or blurry; return null instead.
 Ignore hashtags, promotions and calls to follow or like.
 Keep the creator's amounts and steps when they are given. When the caption leaves things out, fill them in
 with sensible, standard amounts and steps for that dish, and set filledGaps to true so the cook knows to check.
@@ -32,7 +42,13 @@ export class RecipeError extends Error {}
 
 export async function extractRecipe(
   apiKey: string,
-  post: { url: string; caption: string | null; transcript: string | null; author: string | null },
+  post: {
+    url: string;
+    caption: string | null;
+    transcript: string | null;
+    author: string | null;
+    frames?: { base64: string; timeMs: number }[];
+  },
 ): Promise<ExtractedRecipe> {
   const client = new Anthropic({ apiKey });
   let response;
@@ -48,11 +64,21 @@ export async function extractRecipe(
         {
           role: 'user',
           content: [
-            `Link: ${post.url}`,
-            `Creator: ${post.author ?? 'unknown'}`,
-            `<caption>\n${post.caption ?? '(none)'}\n</caption>`,
-            `<transcript>\n${post.transcript ?? '(not available)'}\n</transcript>`,
-          ].join('\n\n'),
+            ...(post.frames ?? []).flatMap((f, i) => [
+              { type: 'text' as const, text: `Still ${i} (at ${Math.round(f.timeMs / 1000)}s):` },
+              { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data: f.base64 } },
+            ]),
+            {
+              type: 'text' as const,
+              text: [
+                `Link: ${post.url}`,
+                `Creator: ${post.author ?? 'unknown'}`,
+                `<caption>\n${post.caption ?? '(none)'}\n</caption>`,
+                `<transcript>\n${post.transcript ?? '(not available)'}\n</transcript>`,
+                post.frames?.length ? `Stills: ${post.frames.length}, numbered from 0.` : 'No stills.',
+              ].join('\n\n'),
+            },
+          ],
         },
       ],
     });

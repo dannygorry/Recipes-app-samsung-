@@ -35,6 +35,10 @@ When a recipe is added, the app also tries to use what's said in the video, enti
    if it's missing. Android asks for the microphone permission, which the recognizer requires even
    for files. Nothing is recorded.
 
+The app also saves six stills spread through the video (`FrameExtractor.kt`). Claude gets them with the
+transcript and caption and picks the one that shows the finished dish, which becomes the recipe's photo
+(stored in the app's own storage). The other stills and the video are deleted.
+
 The transcript and caption both go to Claude. If listening fails, the recipe is made from the caption
 alone and the recipe screen says why. Listening only works in the installed app, not in Expo Go.
 

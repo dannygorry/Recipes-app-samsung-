@@ -1,4 +1,4 @@
-// Link -> video file -> 16 kHz WAV -> transcript, all on the phone.
+// Link -> video file -> transcript + still frames, all on the phone. The video is deleted afterwards.
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { AudioExtract } from '../modules/audio-extract';
@@ -6,53 +6,101 @@ import { TranscribeError } from './errors';
 import { downloadVideo, VideoError } from './video';
 
 const MAX_SECONDS = 10 * 60;
+// Where to take stills: the start (many videos open on the finished dish) and the end.
+const FRAME_POSITIONS = [0.03, 0.2, 0.6, 0.78, 0.9, 0.98];
+const FRAME_SIZE = 768;
+
+export type VideoFrame = { file: File; timeMs: number };
+
+export type VideoResult = {
+  transcript?: string; // '' when the video has no speech
+  transcriptNote?: string; // why there's no transcript
+  frames: VideoFrame[]; // cache files: the caller keeps one and deletes the rest
+};
 
 export function canListen(): boolean {
   return Platform.OS === 'android' && AudioExtract != null;
 }
 
-export async function transcribeVideo(url: string, onStep: (step: string) => void): Promise<string> {
+// Throws only if the video can't be downloaded; other failures are reported in the result.
+export async function processVideo(url: string, onStep: (step: string) => void): Promise<VideoResult> {
   if (!canListen() || !AudioExtract) {
     throw new TranscribeError('Listening to videos needs the installed app (not Expo Go) on Android.');
   }
   onStep('Downloading video…');
   const video = await downloadVideo(url);
   const wav = new File(Paths.cache, `audio-${Date.now()}.wav`);
+  const result: VideoResult = { frames: [] };
   try {
     onStep('Getting the audio…');
+    try {
+      const { frames } = await AudioExtract.extractFramesAsync(video.uri, Paths.cache.uri, FRAME_POSITIONS, FRAME_SIZE);
+      result.frames = frames.map((f) => ({ file: new File(f.uri), timeMs: f.timeMs }));
+    } catch {
+      // No stills: the recipe keeps the post's thumbnail.
+    }
+
     let extracted;
     try {
       extracted = await AudioExtract.extractWavAsync(video.uri, wav.uri, MAX_SECONDS);
     } catch (e) {
-      throw new TranscribeError(
-        /no audio track/i.test(String(e)) ? 'This video has no sound.' : "Couldn't read the video's audio.",
-      );
+      result.transcriptNote = /no audio track/i.test(String(e))
+        ? 'This video has no sound.'
+        : "Couldn't read the video's audio.";
+      return result;
     }
+
     onStep('Listening to the video…');
-    // Loaded here, not at the top, so the app still starts where the speech module is missing.
-    const { transcribeWav } = require('./transcribe') as typeof import('./transcribe');
-    return await transcribeWav(extracted.uri, extracted.durationMs);
+    try {
+      // Loaded here, not at the top, so the app still starts where the speech module is missing.
+      const { transcribeWav } = require('./transcribe') as typeof import('./transcribe');
+      result.transcript = await transcribeWav(extracted.uri, extracted.durationMs);
+      if (!result.transcript) result.transcriptNote = 'No speech in this video.';
+    } catch (e) {
+      result.transcriptNote = listenErrorMessage(e);
+    }
+    return result;
   } finally {
-    for (const f of [video, wav]) {
-      try {
-        if (f.exists) f.delete();
-      } catch {
-        // Cache files; Android clears them eventually.
-      }
+    deleteQuietly(video, wav);
+  }
+}
+
+export function deleteQuietly(...files: File[]): void {
+  for (const f of files) {
+    try {
+      if (f.exists) f.delete();
+    } catch {
+      // Cache files; Android clears them eventually.
     }
   }
 }
 
-// Deletes videos and audio left behind if the app was closed while listening.
-// Only call this when nothing is being listened to (e.g. at startup).
+// Deletes videos, audio and stills left behind if the app was closed while processing.
+// Only call this when nothing is being processed (e.g. at startup).
 export function deleteLeftoverMedia(): void {
   try {
     for (const item of new Directory(Paths.cache).list()) {
-      if (item instanceof File && /^(video-\d+\.mp4|audio-\d+\.wav)$/.test(item.name)) item.delete();
+      if (item instanceof File && /^(video-\d+\.mp4|audio-\d+\.wav|frame-\d+-\d+\.jpg)$/.test(item.name)) {
+        item.delete();
+      }
     }
   } catch {
     // Nothing to clean up, or the cache isn't readable; Android clears it eventually.
   }
+}
+
+// Keeps a still as the recipe's photo, in the app's permanent storage. Returns its URI.
+export async function keepAsPhoto(frame: File, recipeId: string): Promise<string> {
+  const dir = new Directory(Paths.document, 'photos');
+  if (!dir.exists) dir.create();
+  const dest = new File(dir, `${recipeId}-${Date.now()}.jpg`);
+  await frame.copy(dest);
+  deleteQuietly(frame);
+  return dest.uri;
+}
+
+export function deletePhoto(uri: string | undefined): void {
+  if (uri?.startsWith('file:')) deleteQuietly(new File(uri));
 }
 
 export function listenErrorMessage(e: unknown): string {

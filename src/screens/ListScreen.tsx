@@ -177,7 +177,7 @@ function RecipeCard({ recipe, width, onPress }: { recipe: Recipe; width: number;
       }}
       style={({ pressed }) => [{ width, transform: [{ scale: pressed ? 0.97 : 1 }] }]}
     >
-      <Thumb uri={recipe.thumbnailUrl} style={[styles.cardImage, { width, height: width * 1.35 }]} />
+      <Thumb uri={recipe.photoUri ?? recipe.thumbnailUrl} style={[styles.cardImage, { width, height: width * 1.35 }]} />
       <Shade style={styles.cardImage} />
       <View style={styles.badge}>
         <Label style={[textOnImage, { fontSize: 12 }]}>{recipe.source}</Label>

@@ -6,6 +6,12 @@ type AudioExtractModule = {
     outputUri: string,
     maxSeconds: number,
   ): Promise<{ uri: string; durationMs: number; sourceSampleRate: number; sourceChannels: number }>;
+  extractFramesAsync(
+    inputUri: string,
+    outputDirUri: string,
+    fractions: number[],
+    maxSize: number,
+  ): Promise<{ durationMs: number; frames: { uri: string; timeMs: number }[] }>;
 };
 
 // Null in Expo Go and on platforms without the native module.

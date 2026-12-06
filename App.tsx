@@ -12,7 +12,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, View } from 'react-native';
 import { extractRecipe, RecipeError } from './src/ai';
 import { fetchPostInfo } from './src/fetchPost';
-import { canListen, deleteLeftoverMedia, listenErrorMessage, transcribeVideo } from './src/listen';
+import {
+  canListen,
+  deleteLeftoverMedia,
+  deletePhoto,
+  deleteQuietly,
+  keepAsPhoto,
+  listenErrorMessage,
+  processVideo,
+  type VideoFrame,
+} from './src/listen';
 import { detectSource, extractUrl } from './src/links';
 import { ListScreen } from './src/screens/ListScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
@@ -72,6 +81,58 @@ export default function App() {
     setRecipes((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   }, []);
 
+  // Caption + transcript + stills -> Claude -> recipe, keeping the still it picks as the photo.
+  const finishRecipe = useCallback(
+    async (
+      id: string,
+      current: Recipe,
+      text: string | undefined,
+      author: string | undefined,
+      transcript: string | undefined,
+      frames: VideoFrame[],
+    ) => {
+      if (!text && !transcript) {
+        updateRecipe(id, { status: 'needs-caption', progress: undefined });
+        return;
+      }
+
+      const apiKey = await getApiKey();
+      if (!apiKey) {
+        updateRecipe(id, { status: 'needs-key', progress: undefined });
+        return;
+      }
+      updateRecipe(id, { progress: 'Writing the recipe…' });
+      try {
+        const stills = await Promise.all(
+          frames.map(async (f) => ({ base64: await f.file.base64(), timeMs: f.timeMs })),
+        ).catch(() => []);
+        const { isRecipe: _ignored, photoFrame, ...recipe } = await extractRecipe(apiKey, {
+          url: current.url,
+          caption: text ?? null,
+          transcript: transcript || null,
+          author: author ?? null,
+          frames: stills,
+        });
+        let photoUri = recipesRef.current.find((r) => r.id === id)?.photoUri;
+        const chosen = photoFrame != null && stills.length === frames.length ? frames[photoFrame] : undefined;
+        if (chosen) {
+          try {
+            const kept = await keepAsPhoto(chosen.file, id);
+            deletePhoto(photoUri); // replace any earlier pick
+            photoUri = kept;
+          } catch {
+            // Keep the previous picture.
+          }
+        }
+        updateRecipe(id, { status: 'ready', recipe, photoUri, progress: undefined });
+      } catch (e) {
+        const msg = e instanceof RecipeError ? e.message : 'Something went wrong making this recipe.';
+        updateRecipe(id, { status: 'error', error: msg, progress: undefined });
+      }
+    },
+    [updateRecipe],
+  );
+
   // Link -> caption + video transcript -> Claude -> recipe.
   // `caption` replaces the post text; `relisten` downloads and transcribes the video again.
   const makeRecipe = useCallback(
@@ -103,42 +164,26 @@ export default function App() {
         }
       }
 
-      // Listen to the video, unless we already have its transcript.
+      // Listen to the video and take stills from it, unless we already have its transcript.
       let transcript = relisten ? undefined : current.transcript;
+      let frames: VideoFrame[] = [];
       if (transcript === undefined && canListen()) {
         try {
-          transcript = await transcribeVideo(current.url, (step) => updateRecipe(id, { progress: step }));
-          updateRecipe(id, { transcript, transcriptNote: transcript ? undefined : 'No speech in this video.' });
+          const video = await processVideo(current.url, (step) => updateRecipe(id, { progress: step }));
+          transcript = video.transcript;
+          frames = video.frames;
+          updateRecipe(id, { transcript, transcriptNote: video.transcriptNote });
         } catch (e) {
           updateRecipe(id, { transcriptNote: listenErrorMessage(e) });
         }
       }
-
-      if (!text && !transcript) {
-        updateRecipe(id, { status: 'needs-caption', progress: undefined });
-        return;
-      }
-
-      const apiKey = await getApiKey();
-      if (!apiKey) {
-        updateRecipe(id, { status: 'needs-key', progress: undefined });
-        return;
-      }
-      updateRecipe(id, { progress: 'Writing the recipe…' });
       try {
-        const { isRecipe: _ignored, ...recipe } = await extractRecipe(apiKey, {
-          url: current.url,
-          caption: text ?? null,
-          transcript: transcript || null,
-          author: author ?? null,
-        });
-        updateRecipe(id, { status: 'ready', recipe, progress: undefined });
-      } catch (e) {
-        const msg = e instanceof RecipeError ? e.message : 'Something went wrong making this recipe.';
-        updateRecipe(id, { status: 'error', error: msg, progress: undefined });
+        await finishRecipe(id, current, text, author, transcript, frames);
+      } finally {
+        deleteQuietly(...frames.map((f) => f.file)); // the kept still was already copied
       }
     },
-    [updateRecipe],
+    [updateRecipe, finishRecipe],
   );
 
   // Returns true if the text contained a link.
@@ -214,6 +259,7 @@ export default function App() {
           onRelisten={() => makeRecipe(open.id, { relisten: true })}
           canListen={canListen()}
           onDelete={() => {
+            deletePhoto(open.photoUri);
             setRecipes((prev) => prev.filter((r) => r.id !== open.id));
             setScreen({ name: 'list' });
           }}
