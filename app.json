@@ -38,6 +38,12 @@
       "expo-speech-recognition",
       "expo-font"
     ],
-    "scheme": "recipereels"
+    "scheme": "recipereels",
+    "owner": "dgordoxs-team",
+    "extra": {
+      "eas": {
+        "projectId": "069ba72f-a5dc-4b32-a920-b24fb72a7913"
+      }
+    }
   }
 }
