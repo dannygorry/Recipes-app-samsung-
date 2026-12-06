@@ -1,31 +1,48 @@
-import { StyleSheet } from 'react-native';
+import { useColorScheme } from 'react-native';
 
-export const colors = {
-  accent: '#e4572e',
-  text: '#1d1d1f',
-  muted: '#888',
-  card: '#f5f5f5',
-  border: '#ccc',
-  error: '#c00',
-  ok: '#2a7d2a',
-  warnBg: '#fff4e0',
+// Neutral palette: warm off-white / stone greys / near-black. No brand colour on purpose.
+const light = {
+  bg: '#F4F3F0',
+  surface: '#FFFFFF',
+  surfaceAlt: '#E8E6E1',
+  text: '#111111',
+  textMuted: '#6B6862',
+  textFaint: '#A8A59F',
+  border: '#DEDBD4',
+  inverse: '#111111', // primary buttons, selected chips
+  onInverse: '#F4F3F0',
+  danger: '#A63D2F',
+  noteBg: '#EAE7E0',
 };
 
-export const common = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#fff', padding: 16, paddingTop: 48 },
-  title: { fontSize: 28, fontWeight: '700', color: colors.text },
-  heading: { fontSize: 18, fontWeight: '700', marginTop: 20, marginBottom: 8, color: colors.text },
-  input: { borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10 },
-  button: {
-    backgroundColor: colors.accent,
-    borderRadius: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  buttonText: { color: '#fff', fontWeight: '600' },
-  link: { color: colors.accent, fontWeight: '600', fontSize: 16 },
-  muted: { color: colors.muted },
-  error: { color: colors.error },
-});
+const dark: typeof light = {
+  bg: '#0E0E0D',
+  surface: '#1A1A18',
+  surfaceAlt: '#262522',
+  text: '#F2F1EE',
+  textMuted: '#9C9991',
+  textFaint: '#5F5C56',
+  border: '#2E2D2A',
+  inverse: '#F2F1EE',
+  onInverse: '#0E0E0D',
+  danger: '#E08372',
+  noteBg: '#22211E',
+};
+
+export type Palette = typeof light;
+
+export const fonts = {
+  display: 'BarlowCondensed_800ExtraBold_Italic', // big sporty headlines
+  displayUpright: 'BarlowCondensed_700Bold', // numbers and stats
+  label: 'BarlowCondensed_600SemiBold', // small uppercase labels
+  body: 'Inter_400Regular',
+  bodyMedium: 'Inter_500Medium',
+  bodySemi: 'Inter_600SemiBold',
+};
+
+export const radius = { card: 20, pill: 999, input: 16 };
+
+export function useTheme() {
+  const dark_ = useColorScheme() === 'dark';
+  return { c: dark_ ? dark : light, dark: dark_ };
+}

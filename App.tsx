@@ -1,7 +1,15 @@
+import {
+  BarlowCondensed_600SemiBold,
+  BarlowCondensed_700Bold,
+  BarlowCondensed_800ExtraBold_Italic,
+} from '@expo-google-fonts/barlow-condensed';
+import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, useFonts } from '@expo-google-fonts/inter';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { useTheme } from './src/theme';
 import { useIncomingShare } from 'expo-sharing';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler } from 'react-native';
+import { BackHandler, View } from 'react-native';
 import { extractRecipe, RecipeError } from './src/ai';
 import { fetchPostInfo } from './src/fetchPost';
 import { canListen, deleteLeftoverMedia, listenErrorMessage, transcribeVideo } from './src/listen';
@@ -15,6 +23,15 @@ import { loadRecipes, saveRecipes, type Recipe } from './src/storage';
 type Screen = { name: 'list' } | { name: 'recipe'; id: string } | { name: 'settings' };
 
 export default function App() {
+  const [fontsLoaded] = useFonts({
+    BarlowCondensed_600SemiBold,
+    BarlowCondensed_700Bold,
+    BarlowCondensed_800ExtraBold_Italic,
+    Inter_400Regular,
+    Inter_500Medium,
+    Inter_600SemiBold,
+  });
+  const { c, dark } = useTheme();
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
@@ -33,6 +50,13 @@ export default function App() {
   useEffect(() => {
     if (loaded) saveRecipes(recipes).catch(() => setMessage({ text: 'Could not save.', isError: true }));
   }, [recipes, loaded]);
+
+  // Messages disappear after a few seconds.
+  useEffect(() => {
+    if (!message) return;
+    const t = setTimeout(() => setMessage(null), 3500);
+    return () => clearTimeout(t);
+  }, [message]);
 
   // Android back button returns to the list.
   useEffect(() => {
@@ -176,8 +200,10 @@ export default function App() {
 
   const open = screen.name === 'recipe' ? recipes.find((r) => r.id === screen.id) : undefined;
 
+  if (!fontsLoaded) return <View style={{ flex: 1, backgroundColor: c.bg }} />;
+
   return (
-    <>
+    <SafeAreaProvider>
       {screen.name === 'settings' ? (
         <SettingsScreen onBack={() => setScreen({ name: 'list' })} onKeySaved={retryWaitingForKey} />
       ) : open ? (
@@ -206,7 +232,8 @@ export default function App() {
           onSettings={() => setScreen({ name: 'settings' })}
         />
       )}
-      <StatusBar style="auto" />
-    </>
+      {/* The recipe page sets its own status bar, to match its photo header. */}
+      {!open && <StatusBar style={dark ? 'light' : 'dark'} />}
+    </SafeAreaProvider>
   );
 }

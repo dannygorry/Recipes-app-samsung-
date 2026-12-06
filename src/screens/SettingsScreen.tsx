@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getApiKey, setApiKey } from '../settings';
-import { colors, common } from '../theme';
+import { fonts, radius, useTheme } from '../theme';
+import { Body, Button, Card, Display, Icon, IconButton, Label } from '../ui';
 
 type Props = { onBack: () => void; onKeySaved: () => void };
 
 export function SettingsScreen({ onBack, onKeySaved }: Props) {
+  const { c } = useTheme();
+  const insets = useSafeAreaInsets();
   const [hasKey, setHasKey] = useState(false);
   const [input, setInput] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
   useEffect(() => {
     getApiKey().then((k) => setHasKey(!!k));
@@ -17,64 +21,99 @@ export function SettingsScreen({ onBack, onKeySaved }: Props) {
   async function save() {
     const key = input.trim();
     if (!key.startsWith('sk-ant-')) {
-      setMessage('That doesn\'t look like an Anthropic API key. It should start with "sk-ant-".');
+      setMessage({ text: 'That doesn\'t look like an Anthropic API key. It should start with "sk-ant-".', isError: true });
       return;
     }
     await setApiKey(key);
     setInput('');
     setHasKey(true);
-    setMessage('Saved.');
+    setMessage({ text: 'Key saved.', isError: false });
     onKeySaved();
   }
 
   async function remove() {
     await setApiKey(null);
     setHasKey(false);
-    setMessage('Key removed.');
+    setMessage({ text: 'Key removed.', isError: false });
   }
 
   return (
-    <View style={common.screen}>
-      <Pressable onPress={onBack} hitSlop={12} style={{ marginBottom: 16 }}>
-        <Text style={common.link}>‹ Back</Text>
-      </Pressable>
-      <Text style={common.title}>Settings</Text>
+    <ScrollView
+      style={{ flex: 1, backgroundColor: c.bg }}
+      contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 40, paddingHorizontal: 20 }}
+      keyboardShouldPersistTaps="handled"
+    >
+      <IconButton name="chevron-back" label="Back" onPress={onBack} />
+      <Display size={64} style={{ marginTop: 16, marginBottom: 24 }}>
+        Settings
+      </Display>
 
-      <Text style={common.heading}>Claude API key</Text>
-      <Text style={styles.body}>
-        Recipe Reels uses Claude to turn a video's caption into a recipe. Create a key in the Claude Console and
-        paste it here. It stays on this phone, in Android's encrypted storage, and is only sent to Anthropic.
-      </Text>
-      <Pressable onPress={() => Linking.openURL('https://console.anthropic.com/settings/keys')}>
-        <Text style={[common.link, { marginBottom: 12 }]}>Open the Claude Console</Text>
-      </Pressable>
-      <Text style={[common.muted, { marginBottom: 8 }]}>{hasKey ? 'A key is saved.' : 'No key saved yet.'}</Text>
-      <TextInput
-        style={common.input}
-        placeholder={hasKey ? 'Paste a new key to replace it' : 'sk-ant-…'}
-        value={input}
-        onChangeText={setInput}
-        autoCapitalize="none"
-        autoCorrect={false}
-        secureTextEntry
-      />
-      <View style={styles.row}>
-        <Pressable style={[common.button, { flex: 1 }]} onPress={save}>
-          <Text style={common.buttonText}>Save key</Text>
+      <Card>
+        <View style={styles.cardHeader}>
+          <Icon name="key-outline" />
+          <Label style={{ fontSize: 16, flex: 1 }}>Claude API key</Label>
+          <View style={[styles.statusPill, { backgroundColor: hasKey ? c.inverse : c.surfaceAlt }]}>
+            <Label style={{ fontSize: 12, color: hasKey ? c.onInverse : c.textMuted }}>
+              {hasKey ? 'Connected' : 'Not set'}
+            </Label>
+          </View>
+        </View>
+        <Body muted style={{ fontSize: 14, lineHeight: 21, marginTop: 12 }}>
+          Claude turns each video into a recipe. Create a key in the Claude Console and paste it here. It's kept in
+          Android's encrypted storage and only sent to Anthropic.
+        </Body>
+        <Pressable
+          onPress={() => Linking.openURL('https://console.anthropic.com/settings/keys')}
+          style={styles.link}
+          hitSlop={6}
+        >
+          <Label>Open the Claude Console</Label>
+          <Icon name="arrow-forward" size={16} />
         </Pressable>
-        {hasKey && (
-          <Pressable style={[common.button, styles.secondary]} onPress={remove}>
-            <Text style={[common.buttonText, { color: colors.error }]}>Remove</Text>
-          </Pressable>
+
+        <TextInput
+          style={[styles.input, { backgroundColor: c.bg, borderColor: c.border, color: c.text }]}
+          placeholder={hasKey ? 'Paste a new key to replace it' : 'sk-ant-…'}
+          placeholderTextColor={c.textFaint}
+          value={input}
+          onChangeText={setInput}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+        />
+        {message && (
+          <Body style={{ fontSize: 14, marginTop: 10, color: message.isError ? c.danger : c.textMuted }}>
+            {message.text}
+          </Body>
         )}
-      </View>
-      {message && <Text style={{ marginTop: 8 }}>{message}</Text>}
-    </View>
+        <Button title="Save key" onPress={save} disabled={!input.trim()} style={{ marginTop: 14 }} />
+        {hasKey && <Button title="Remove key" variant="danger" onPress={remove} style={{ marginTop: 10 }} />}
+      </Card>
+
+      <Card style={{ marginTop: 16 }}>
+        <View style={styles.cardHeader}>
+          <Icon name="phone-portrait-outline" />
+          <Label style={{ fontSize: 16 }}>Your data</Label>
+        </View>
+        <Body muted style={{ fontSize: 14, lineHeight: 21, marginTop: 12 }}>
+          Recipes are stored only on this phone. Videos are listened to on the phone and deleted straight after; only
+          the caption and what was said are sent to Claude.
+        </Body>
+      </Card>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  body: { fontSize: 15, lineHeight: 22, marginBottom: 8, color: colors.text },
-  row: { flexDirection: 'row', gap: 8, marginTop: 8 },
-  secondary: { backgroundColor: '#fff', borderWidth: 1, borderColor: colors.error },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  statusPill: { borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 3 },
+  link: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 14, marginBottom: 16 },
+  input: {
+    borderRadius: radius.input,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    height: 52,
+    fontFamily: fonts.body,
+    fontSize: 16,
+  },
 });
