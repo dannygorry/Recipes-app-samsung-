@@ -9,7 +9,7 @@ const USER_AGENT =
   'Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
 const MAX_BYTES = 150 * 1024 * 1024;
 const MAX_PHOTOS = 20;
-const MAX_PHOTO_BYTES = 3.5 * 1024 * 1024; // stays under Claude's 5 MB per image once base64-encoded
+const MAX_PHOTO_BYTES = 3.5 * 1024 * 1024; // keeps each picture a sensible size to send to Gemini
 
 export class VideoError extends Error {}
 
@@ -56,7 +56,7 @@ export async function downloadVideo(media: { url: string; referer: string }): Pr
 
 export type Photo = { file: File; mediaType: string };
 
-// Downloads a photo post's pictures into the cache, skipping any that fail or that Claude can't read.
+// Downloads a photo post's pictures into the cache, skipping any that fail or that Gemini can't read.
 export async function downloadPhotos(media: { urls: string[]; referer: string }): Promise<Photo[]> {
   const stamp = Date.now();
   const photos: (Photo | null)[] = await Promise.all(

@@ -24,8 +24,12 @@ export function SettingsScreen({ onBack, onKeySaved, onConnectInstagram }: Props
 
   async function save() {
     const key = input.trim();
-    if (!key.startsWith('sk-ant-')) {
-      setMessage({ text: 'That doesn\'t look like an Anthropic API key. It should start with "sk-ant-".', isError: true });
+    if (key.startsWith('sk-ant-')) {
+      setMessage({ text: 'That\'s a Claude key. The app now uses a free Gemini key instead.', isError: true });
+      return;
+    }
+    if (!key.startsWith('AIza')) {
+      setMessage({ text: 'That doesn\'t look like a Gemini API key. It should start with "AIza".', isError: true });
       return;
     }
     await setApiKey(key);
@@ -55,7 +59,7 @@ export function SettingsScreen({ onBack, onKeySaved, onConnectInstagram }: Props
       <Card>
         <View style={styles.cardHeader}>
           <Icon name="key-outline" />
-          <Label style={{ fontSize: 16, flex: 1 }}>Claude API key</Label>
+          <Label style={{ fontSize: 16, flex: 1 }}>Gemini API key</Label>
           <View style={[styles.statusPill, { backgroundColor: hasKey ? c.inverse : c.surfaceAlt }]}>
             <Label style={{ fontSize: 12, color: hasKey ? c.onInverse : c.textMuted }}>
               {hasKey ? 'Connected' : 'Not set'}
@@ -63,21 +67,23 @@ export function SettingsScreen({ onBack, onKeySaved, onConnectInstagram }: Props
           </View>
         </View>
         <Body muted style={{ fontSize: 14, lineHeight: 21, marginTop: 12 }}>
-          Claude turns each video into a recipe. Create a key in the Claude Console and paste it here. It's kept in
-          Android's encrypted storage and only sent to Anthropic.
+          Google's Gemini turns each video into a recipe. Its free tier needs no card: sign in to Google AI Studio
+          with a Google account, tap Create API key, and paste it here. The key is kept in Android's encrypted storage
+          and only sent to Google. On the free tier, Google may use what's sent to improve its products, and there's
+          a daily limit on how many recipes you can make.
         </Body>
         <Pressable
-          onPress={() => Linking.openURL('https://console.anthropic.com/settings/keys')}
+          onPress={() => Linking.openURL('https://aistudio.google.com/apikey')}
           style={styles.link}
           hitSlop={6}
         >
-          <Label>Open the Claude Console</Label>
+          <Label>Open Google AI Studio</Label>
           <Icon name="arrow-forward" size={16} />
         </Pressable>
 
         <TextInput
           style={[styles.input, { backgroundColor: c.bg, borderColor: c.border, color: c.text }]}
-          placeholder={hasKey ? 'Paste a new key to replace it' : 'sk-ant-…'}
+          placeholder={hasKey ? 'Paste a new key to replace it' : 'AIza…'}
           placeholderTextColor={c.textFaint}
           value={input}
           onChangeText={setInput}
@@ -133,7 +139,7 @@ export function SettingsScreen({ onBack, onKeySaved, onConnectInstagram }: Props
         </View>
         <Body muted style={{ fontSize: 14, lineHeight: 21, marginTop: 12 }}>
           Recipes and their photos are stored only on this phone. Videos are processed on the phone and deleted
-          straight after. Claude gets the caption, what was said and a few stills from the video.
+          straight after. Gemini gets the caption, what was said and a few stills or photos from the post.
         </Body>
       </Card>
     </ScrollView>

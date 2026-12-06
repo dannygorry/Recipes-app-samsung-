@@ -16,7 +16,7 @@ A personal phone app that turns TikTok and Instagram Reels links into a recipe b
 - [x] Appear in Android's Share menu so you can send links straight from TikTok / Instagram
 - [x] Save recipes on the phone so they survive restarts
 - [x] Get the caption and thumbnail from a link
-- [x] Turn the caption into a structured recipe with Claude
+- [x] Turn the caption into a structured recipe with Gemini
 - [x] Recipe screen: ingredients, steps, notes, and a box to paste the recipe text when the caption is missing
 - [x] Listen to the video on the phone and use what's said, alongside the caption
 - [x] Search by ingredient and tags
@@ -37,17 +37,17 @@ When a recipe is added, the app also tries to use what's said in the video, enti
    if it's missing. Android asks for the microphone permission, which the recognizer requires even
    for files. Nothing is recorded.
 
-The app also saves six stills spread through the video (`FrameExtractor.kt`). Claude gets them with the
+The app also saves six stills spread through the video (`FrameExtractor.kt`). Gemini gets them with the
 transcript and caption and picks the one that shows the finished dish, which becomes the recipe's photo
 (stored in the app's own storage). The other stills and the video are deleted.
 
-The transcript and caption both go to Claude. If listening fails, the recipe is made from the caption
+The transcript and caption both go to Gemini. If listening fails, the recipe is made from the caption
 alone and the recipe screen says why. Listening only works in the installed app, not in Expo Go.
 
 ## Search and tags
 
 - Type a dish, or a list of ingredients separated by commas ("chicken, rice"). A recipe shows up only if it has all of them, and its card lists the matching ingredient lines.
-- Claude gives each new recipe 3 to 6 tags, reusing tags already in your book. Tap the tag chips on the home screen to filter; picking several shows recipes that have all of them.
+- Gemini gives each new recipe 3 to 6 tags, reusing tags already in your book. Tap the tag chips on the home screen to filter; picking several shows recipes that have all of them.
 - On a recipe, tap a tag to see everything with it, or tap Edit to add and remove tags. Your own edits are kept if the recipe is remade.
 - Recipes saved before tags existed get them when you tap Remake recipe, or you can add them yourself.
 
@@ -68,15 +68,20 @@ Neither route is an official Instagram API, so they may break when Instagram cha
 
 ## Ingredient swaps
 
-- Claude suggests 1 to 3 swaps for ingredients you might not have (oils, butter, dairy, flours, sugars, herbs and so on), with a note on how the result changes, e.g. "3 tbsp olive oil: same result, a little lighter".
+- Gemini suggests 1 to 3 swaps for ingredients you might not have (oils, butter, dairy, flours, sugars, herbs and so on), with a note on how the result changes, e.g. "3 tbsp olive oil: same result, a little lighter".
 - Tap the swap button next to an ingredient and pick one. The recipe shows it instead, and the shopping list gets the swap.
 - Recipes made before swaps existed have a **Find ingredient swaps** button.
 
-## Claude API key
+## Gemini API key (free)
 
-Recipes are written by Claude from the post's caption. In the app, open **Settings** and paste an
-API key from the [Claude Console](https://console.anthropic.com/settings/keys). The key is kept in
-Android's encrypted storage on the phone and only sent to Anthropic. Each recipe is one small request.
+Recipes are written by Google's Gemini (the "latest Flash" model) on its free tier. Sign in to
+[Google AI Studio](https://aistudio.google.com/apikey) with a Google account, create an API key, and
+paste it in the app's **Settings**. No card is needed. The key is kept in Android's encrypted storage
+and only sent to Google. Each recipe is one request.
+
+On the free tier there's a daily limit on requests, and Google may use what's sent (captions,
+transcripts, stills) to improve its products. If Google stops recognising the model name the app uses,
+the app asks which models the key can use and picks the newest Flash model.
 
 ## Run it
 

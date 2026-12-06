@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 
-const API_KEY = 'anthropic-api-key';
+const API_KEY = 'gemini-api-key'; // the old Claude key ("anthropic-api-key") is no longer used
 
 export async function getApiKey(): Promise<string | null> {
   return SecureStore.getItemAsync(API_KEY);

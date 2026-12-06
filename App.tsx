@@ -104,7 +104,7 @@ export default function App() {
     setRecipes((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   }, []);
 
-  // Caption + transcript + stills -> Claude -> recipe, keeping the still it picks as the photo.
+  // Caption + transcript + stills -> Gemini -> recipe, keeping the still it picks as the photo.
   const finishRecipe = useCallback(
     async (
       id: string,
@@ -168,7 +168,7 @@ export default function App() {
     [updateRecipe],
   );
 
-  // Link -> caption + video transcript -> Claude -> recipe.
+  // Link -> caption + video transcript -> Gemini -> recipe.
   // `caption` replaces the post text; `relisten` downloads and transcribes the video again.
   const makeRecipe = useCallback(
     async (id: string, opts: { caption?: string; relisten?: boolean } = {}) => {
@@ -290,13 +290,13 @@ export default function App() {
 
   const open = screen.name === 'recipe' ? recipes.find((r) => r.id === screen.id) : undefined;
 
-  // Asks Claude for swaps for a recipe made before swaps existed, and keeps them.
+  // Asks Gemini for swaps for a recipe made before swaps existed, and keeps them.
   const findSwaps = useCallback(
     async (id: string) => {
       const r = recipesRef.current.find((x) => x.id === id)?.recipe;
       if (!r) return [];
       const apiKey = await getApiKey();
-      if (!apiKey) throw new RecipeError('Add your Claude API key in Settings first.');
+      if (!apiKey) throw new RecipeError('Add your free Gemini API key in Settings first.');
       const swaps = await suggestSwaps(apiKey, r);
       setRecipes((prev) =>
         prev.map((x) =>

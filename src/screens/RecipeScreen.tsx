@@ -183,7 +183,7 @@ export function RecipeScreen({
             <View style={[styles.note, { backgroundColor: c.noteBg }]}>
               <Icon name="sparkles-outline" size={20} />
               <Body style={{ flex: 1, fontSize: 14, lineHeight: 20 }}>
-                The video didn't give every detail, so some amounts or steps are Claude's best guess. Check them
+                The video didn't give every detail, so some amounts or steps are Gemini's best guess. Check them
                 against the video.
               </Body>
             </View>

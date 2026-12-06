@@ -1,5 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk';
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+// Turns a post into a recipe with Google's Gemini API (free tier), over plain HTTPS.
 import * as z from 'zod/v4';
 
 const SwapSchema = z.object({
@@ -69,6 +68,8 @@ ${SWAP_GUIDE}`;
 
 export class RecipeError extends Error {}
 
+type Frame = { base64: string; timeMs?: number; mediaType: string };
+
 export async function extractRecipe(
   apiKey: string,
   post: {
@@ -76,92 +77,45 @@ export async function extractRecipe(
     caption: string | null;
     transcript: string | null;
     author: string | null;
-    frames?: { base64: string; timeMs?: number; mediaType: string }[];
+    frames?: Frame[];
     photoPost?: boolean; // the frames are a slideshow's photos, not stills from a video
     existingTags?: string[];
   },
 ): Promise<ExtractedRecipe> {
-  const client = new Anthropic({ apiKey });
-  let response;
-  try {
-    response = await client.beta.messages.parse({
-      model: 'claude-opus-5-5',
-      max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: 'low', format: betaZodOutputFormat(RecipeSchema) },
-      system: SYSTEM,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            ...(post.frames ?? []).flatMap((f, i) => [
-              {
-                type: 'text' as const,
-                text: post.photoPost
-                  ? `Photo ${i} of the post:`
-                  : `Still ${i} (at ${Math.round((f.timeMs ?? 0) / 1000)}s):`,
-              },
-              {
-                type: 'image' as const,
-                source: {
-                  type: 'base64' as const,
-                  media_type: f.mediaType as 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif',
-                  data: f.base64,
-                },
-              },
-            ]),
-            {
-              type: 'text' as const,
-              text: [
-                `Link: ${post.url}`,
-                `Creator: ${post.author ?? 'unknown'}`,
-                `<caption>\n${post.caption ?? '(none)'}\n</caption>`,
-                `<transcript>\n${post.transcript ?? '(not available)'}\n</transcript>`,
-                post.photoPost
-                  ? `This is a photo post (a slideshow of ${post.frames?.length ?? 0} photos, numbered from 0), not a video. ` +
-                    'The recipe is often written on the photos: read the text on every photo. ' +
-                    'For photoFrame, pick the photo that best shows the finished dish.'
-                  : post.frames?.length
-                    ? `Stills: ${post.frames.length}, numbered from 0.`
-                    : 'No stills.',
-                `Tags already in the cook's book: ${post.existingTags?.length ? post.existingTags.join(', ') : '(none yet)'}`,
-              ].join('\n\n'),
-            },
-          ],
-        },
-      ],
-    });
-  } catch (error) {
-    throw friendlyError(error);
+  // Keep the request under Gemini's size limit for pictures sent inline.
+  const frames: Frame[] = [];
+  let budget = MAX_INLINE_CHARS;
+  for (const f of post.frames ?? []) {
+    if (f.base64.length > budget) break;
+    budget -= f.base64.length;
+    frames.push(f);
   }
-  if (response.stop_reason === 'refusal') {
-    throw new RecipeError('Claude declined to process this post.');
-  }
-  if (response.stop_reason === 'max_tokens' || !response.parsed_output) {
-    throw new RecipeError('Claude did not return a complete recipe. Try again.');
-  }
-  if (!response.parsed_output.isRecipe) {
-    throw new RecipeError("This post doesn't look like a recipe.");
-  }
-  const out = response.parsed_output;
-  return { ...out, swaps: cleanSwaps(out.swaps, out.ingredients.length) };
-}
-
-function friendlyError(error: unknown): unknown {
-  if (error instanceof Anthropic.AuthenticationError) {
-    return new RecipeError('Your Anthropic API key was not accepted. Check it in Settings.');
-  }
-  if (error instanceof Anthropic.RateLimitError) {
-    return new RecipeError('Too many requests right now. Try again in a minute.');
-  }
-  if (error instanceof Anthropic.APIConnectionError) {
-    return new RecipeError('Could not reach Claude. Check your internet connection.');
-  }
-  if (error instanceof Anthropic.APIError) {
-    return new RecipeError(`Claude returned an error (${error.status ?? 'unknown'}): ${error.message}`);
-  }
-  return error;
+  const parts: Part[] = [
+    ...frames.flatMap((f, i): Part[] => [
+      { text: post.photoPost ? `Photo ${i} of the post:` : `Still ${i} (at ${Math.round((f.timeMs ?? 0) / 1000)}s):` },
+      { inlineData: { mimeType: f.mediaType, data: f.base64 } },
+    ]),
+    {
+      text: [
+        `Link: ${post.url}`,
+        `Creator: ${post.author ?? 'unknown'}`,
+        `<caption>\n${post.caption ?? '(none)'}\n</caption>`,
+        `<transcript>\n${post.transcript ?? '(not available)'}\n</transcript>`,
+        post.photoPost
+          ? `This is a photo post (a slideshow of ${frames.length} photos, numbered from 0), not a video. ` +
+            'The recipe is often written on the photos: read the text on every photo. ' +
+            'For photoFrame, pick the photo that best shows the finished dish.'
+          : frames.length
+            ? `Stills: ${frames.length}, numbered from 0.`
+            : 'No stills.',
+        `Tags already in the cook's book: ${post.existingTags?.length ? post.existingTags.join(', ') : '(none yet)'}`,
+      ].join('\n\n'),
+    },
+  ];
+  const out = await generate(apiKey, SYSTEM, parts, RecipeSchema);
+  if (!out.isRecipe) throw new RecipeError("This post doesn't look like a recipe.");
+  const photoFrame = out.photoFrame != null && out.photoFrame >= 0 && out.photoFrame < frames.length ? out.photoFrame : null;
+  return { ...out, photoFrame, swaps: cleanSwaps(out.swaps, out.ingredients.length) };
 }
 
 const SwapsOnly = z.object({ swaps: z.array(SwapSchema).describe(SWAPS_DESCRIPTION) });
@@ -171,34 +125,13 @@ export async function suggestSwaps(
   apiKey: string,
   recipe: { title: string; ingredients: string[]; steps: string[] },
 ): Promise<Swap[]> {
-  const client = new Anthropic({ apiKey });
-  let response;
-  try {
-    response = await client.beta.messages.parse({
-      model: 'claude-opus-5-5',
-      max_tokens: 8000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: 'low', format: betaZodOutputFormat(SwapsOnly) },
-      system: `You help a home cook swap ingredients in a recipe.\n${SWAP_GUIDE}`,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            `Recipe: ${recipe.title}`,
-            `Ingredients (numbered from 0):\n${recipe.ingredients.map((x, i) => `${i}. ${x}`).join('\n')}`,
-            `Method:\n${recipe.steps.join('\n')}`,
-          ].join('\n\n'),
-        },
-      ],
-    });
-  } catch (error) {
-    throw friendlyError(error);
-  }
-  if (response.stop_reason === 'refusal' || !response.parsed_output) {
-    throw new RecipeError("Couldn't find swaps. Try again.");
-  }
-  return cleanSwaps(response.parsed_output.swaps, recipe.ingredients.length);
+  const text = [
+    `Recipe: ${recipe.title}`,
+    `Ingredients (numbered from 0):\n${recipe.ingredients.map((x, i) => `${i}. ${x}`).join('\n')}`,
+    `Method:\n${recipe.steps.join('\n')}`,
+  ].join('\n\n');
+  const out = await generate(apiKey, `You help a home cook swap ingredients in a recipe.\n${SWAP_GUIDE}`, [{ text }], SwapsOnly);
+  return cleanSwaps(out.swaps, recipe.ingredients.length);
 }
 
 // Drops swaps that point at an ingredient that doesn't exist, and merges repeats.
@@ -213,4 +146,144 @@ export function cleanSwaps(swaps: Swap[], ingredientCount: number): Swap[] {
     });
   }
   return [...byIndex.values()].sort((a, b) => a.ingredient - b.ingredient);
+}
+
+// ---- Gemini ----
+
+type Part = { text: string } | { inlineData: { mimeType: string; data: string } };
+
+const API = 'https://generativelanguage.googleapis.com/v1beta';
+// "Latest Flash" alias, so the app keeps working as Google releases new models. If Google ever
+// doesn't recognise it, the app asks which models the key can use and picks a Flash one.
+const PREFERRED_MODEL = 'gemini-flash-latest';
+const MAX_INLINE_CHARS = 14 * 1024 * 1024; // the whole request must stay under about 20 MB
+let model = PREFERRED_MODEL;
+
+async function generate<T extends z.ZodType>(apiKey: string, system: string, parts: Part[], schema: T): Promise<z.infer<T>> {
+  const body = JSON.stringify({
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: 'user', parts }],
+    generationConfig: {
+      responseMimeType: 'application/json',
+      responseSchema: toGeminiSchema(z.toJSONSchema(schema)),
+      maxOutputTokens: 16384,
+      temperature: 0.4,
+    },
+  });
+
+  let res = await call(apiKey, model, body);
+  if (res.status === 404) {
+    const other = await pickModel(apiKey);
+    if (other && other !== model) {
+      model = other;
+      res = await call(apiKey, model, body);
+    }
+  }
+  const data: any = await res.json().catch(() => null);
+  if (!res.ok) throw new RecipeError(errorMessage(res.status, data));
+
+  if (data?.promptFeedback?.blockReason) throw new RecipeError('Gemini declined to process this post.');
+  const candidate = data?.candidates?.[0];
+  const text = (candidate?.content?.parts ?? [])
+    .map((p: any) => (typeof p?.text === 'string' && !p.thought ? p.text : ''))
+    .join('');
+  if (candidate?.finishReason === 'SAFETY' || candidate?.finishReason === 'PROHIBITED_CONTENT') {
+    throw new RecipeError('Gemini declined to process this post.');
+  }
+  if (!text) throw new RecipeError('Gemini did not return a recipe. Try again.');
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new RecipeError(
+      candidate?.finishReason === 'MAX_TOKENS'
+        ? 'Gemini ran out of room writing the recipe. Try again.'
+        : 'Gemini returned a recipe the app could not read. Try again.',
+    );
+  }
+  const checked = schema.safeParse(parsed);
+  if (!checked.success) throw new RecipeError('Gemini returned an incomplete recipe. Try again.');
+  return checked.data;
+}
+
+async function call(apiKey: string, modelId: string, body: string): Promise<Response> {
+  try {
+    return await fetch(`${API}/models/${modelId}:generateContent`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body,
+    });
+  } catch {
+    throw new RecipeError('Could not reach Gemini. Check your internet connection.');
+  }
+}
+
+// Asks which models this key can use, and picks the newest general Flash model.
+async function pickModel(apiKey: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${API}/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey } });
+    if (!res.ok) return null;
+    const data: any = await res.json();
+    return chooseFlashModel(data?.models ?? []);
+  } catch {
+    return null;
+  }
+}
+
+export function chooseFlashModel(models: { name?: string; supportedGenerationMethods?: string[] }[]): string | null {
+  const ids = models
+    .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
+    .map((m) => (m.name ?? '').replace(/^models\//, ''))
+    .filter((id) => /^gemini-[\d.]+-flash(-\d+)?$/.test(id) || id === 'gemini-flash-latest');
+  if (ids.includes('gemini-flash-latest')) return 'gemini-flash-latest';
+  const version = (id: string) => parseFloat(id.match(/gemini-([\d.]+)/)?.[1] ?? '0');
+  return ids.sort((a, b) => version(b) - version(a))[0] ?? null;
+}
+
+function errorMessage(status: number, data: any): string {
+  const reason: string = data?.error?.status ?? '';
+  const message: string = data?.error?.message ?? '';
+  if (/api key not valid|API_KEY_INVALID/i.test(message) || status === 401 || (status === 403 && /key/i.test(message))) {
+    return 'Your Gemini API key was not accepted. Check it in Settings.';
+  }
+  if (status === 429 || reason === 'RESOURCE_EXHAUSTED') {
+    return "You've reached Gemini's free limit for now. Try again in a minute, or tomorrow if it keeps happening.";
+  }
+  if (status === 503 || status === 500) return 'Gemini is busy right now. Try again in a minute.';
+  if (/location is not supported|FAILED_PRECONDITION/i.test(message + reason)) {
+    return "Gemini's free tier isn't available in your country.";
+  }
+  return `Gemini returned an error (${status})${message ? `: ${message}` : ''}`;
+}
+
+// Gemini reads a subset of OpenAPI schemas: no "anyOf", "additionalProperties" or "$schema",
+// and optional values are marked "nullable".
+export function toGeminiSchema(json: any): any {
+  if (Array.isArray(json)) return json.map(toGeminiSchema);
+  if (!json || typeof json !== 'object') return json;
+  const variants = json.anyOf ?? json.oneOf;
+  if (variants) {
+    const real = variants.filter((v: any) => v?.type !== 'null');
+    const merged = toGeminiSchema({ ...real[0], description: json.description ?? real[0]?.description });
+    return real.length < variants.length ? { ...merged, nullable: true } : merged;
+  }
+  let type = json.type;
+  let nullable = false;
+  if (Array.isArray(type)) {
+    nullable = type.includes('null');
+    type = type.find((t: string) => t !== 'null');
+  }
+  const out: any = {};
+  if (type) out.type = type;
+  if (nullable) out.nullable = true;
+  if (json.description) out.description = json.description;
+  if (json.enum) out.enum = json.enum;
+  if (json.items) out.items = toGeminiSchema(json.items);
+  if (json.properties) {
+    out.properties = Object.fromEntries(Object.entries(json.properties).map(([k, v]) => [k, toGeminiSchema(v)]));
+    out.propertyOrdering = Object.keys(json.properties);
+    if (json.required?.length) out.required = json.required;
+  }
+  return out;
 }

@@ -53,7 +53,7 @@ export function findTikTokVideoUrl(html: string): string | null {
   return parseTikTokPage(html).videoUrl;
 }
 
-// What kind of picture a file is, from its first bytes. Null for formats Claude can't read (e.g. HEIC).
+// What kind of picture a file is, from its first bytes. Null for formats the app doesn't send to Gemini (e.g. HEIC).
 export function imageType(bytes: Uint8Array): 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif' | null {
   const b = bytes;
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
