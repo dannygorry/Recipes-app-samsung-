@@ -1,28 +1,67 @@
-// Finds the video file's address in a TikTok / Instagram page.
+// Finds the video (or, for photo posts, the pictures) in a TikTok / Instagram page.
 
-export function findTikTokVideoUrl(html: string): string | null {
+export type TikTokPost = {
+  videoUrl: string | null;
+  imageUrls: string[]; // photo posts (slideshows) have pictures instead of a video
+  caption: string | null;
+  author: string | null;
+};
+
+// Reads the post data embedded in a TikTok page.
+export function parseTikTokPage(html: string): TikTokPost {
+  const post: TikTokPost = { videoUrl: null, imageUrls: [], caption: null, author: null };
   const json =
     html.match(/<script[^>]+id="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/)?.[1] ??
     html.match(/<script[^>]+id="SIGI_STATE"[^>]*>([\s\S]*?)<\/script>/)?.[1];
   if (json) {
     try {
       const data = JSON.parse(json);
-      const video =
-        data?.__DEFAULT_SCOPE__?.['webapp.video-detail']?.itemInfo?.itemStruct?.video ??
-        (Object.values(data?.ItemModule ?? {})[0] as any)?.video;
+      const item =
+        data?.__DEFAULT_SCOPE__?.['webapp.video-detail']?.itemInfo?.itemStruct ??
+        data?.__DEFAULT_SCOPE__?.['webapp.photo-detail']?.itemInfo?.itemStruct ??
+        (Object.values(data?.ItemModule ?? {})[0] as any);
+      const video = item?.video;
       const candidates = [
         video?.playAddr,
         video?.downloadAddr,
         ...(video?.bitrateInfo ?? []).flatMap((b: any) => b?.PlayAddr?.UrlList ?? []),
       ];
-      const found = candidates.find((u) => typeof u === 'string' && u.startsWith('http'));
-      if (found) return found;
+      post.videoUrl = candidates.find((u) => typeof u === 'string' && u.startsWith('http')) ?? null;
+      post.imageUrls = (item?.imagePost?.images ?? [])
+        .map((img: any) => pickImageUrl(img?.imageURL?.urlList ?? img?.displayImage?.urlList ?? []))
+        .filter((u: string | null): u is string => !!u);
+      post.caption = typeof item?.desc === 'string' && item.desc.trim() ? item.desc.trim() : null;
+      post.author = item?.author?.uniqueId ?? (typeof item?.author === 'string' ? item.author : null);
     } catch {
       // Fall through to the plain-text search.
     }
   }
-  const m = html.match(/"(?:playAddr|downloadAddr)"\s*:\s*"(https?:[^"]+)"/);
-  return m ? unescapeJson(m[1]) : null;
+  if (!post.videoUrl && !post.imageUrls.length) {
+    const m = html.match(/"(?:playAddr|downloadAddr)"\s*:\s*"(https?:[^"]+)"/);
+    if (m) post.videoUrl = unescapeJson(m[1]);
+  }
+  return post;
+}
+
+// TikTok lists each picture in several formats; prefer JPEG, which every tool reads.
+function pickImageUrl(list: unknown[]): string | null {
+  const urls = list.filter((u): u is string => typeof u === 'string' && u.startsWith('http'));
+  return urls.find((u) => /jpe?g/i.test(u)) ?? urls.find((u) => !/heic|heif/i.test(u)) ?? null;
+}
+
+export function findTikTokVideoUrl(html: string): string | null {
+  return parseTikTokPage(html).videoUrl;
+}
+
+// What kind of picture a file is, from its first bytes. Null for formats Claude can't read (e.g. HEIC).
+export function imageType(bytes: Uint8Array): 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif' | null {
+  const b = bytes;
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return 'image/gif';
+  const ascii = (from: number, to: number) => String.fromCharCode(...b.slice(from, to));
+  if (b.length >= 12 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
+  return null;
 }
 
 export function findGenericVideoUrl(html: string): string | null {

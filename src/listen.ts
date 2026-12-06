@@ -3,16 +3,18 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { AudioExtract } from '../modules/audio-extract';
 import { TranscribeError } from './errors';
-import { downloadVideo, VideoError } from './video';
+import { downloadPhotos, downloadVideo, findMedia, VideoError } from './video';
 
 const MAX_SECONDS = 10 * 60;
 // Where to take stills: the start (many videos open on the finished dish) and the end.
 const FRAME_POSITIONS = [0.03, 0.2, 0.6, 0.78, 0.9, 0.98];
 const FRAME_SIZE = 768;
 
-export type VideoFrame = { file: File; timeMs: number };
+// A still from a video, or one of a photo post's pictures.
+export type VideoFrame = { file: File; timeMs?: number; mediaType: string };
 
 export type VideoResult = {
+  kind: 'video' | 'photos';
   transcript?: string; // '' when the video has no speech
   transcriptNote?: string; // why there's no transcript
   frames: VideoFrame[]; // cache files: the caller keeps one and deletes the rest
@@ -33,14 +35,26 @@ export async function processVideo(
   }
   onStep('Downloading video…');
   const direct = findVideo ? await findVideo().catch(() => ({ url: null, note: undefined })) : undefined;
-  const video = await downloadVideo(url, direct?.url, direct?.note);
+  const media = await findMedia(url, direct?.url, direct?.note);
+  if (media.kind === 'photos') {
+    // A slideshow: the recipe is usually written on the pictures, and the sound is just music.
+    onStep(`Downloading ${media.urls.length} photos…`);
+    const photos = await downloadPhotos(media);
+    return {
+      kind: 'photos',
+      transcript: '',
+      transcriptNote: 'This is a photo post, so the recipe was read from its photos.',
+      frames: photos.map((p) => ({ file: p.file, mediaType: p.mediaType })),
+    };
+  }
+  const video = await downloadVideo(media);
   const wav = new File(Paths.cache, `audio-${Date.now()}.wav`);
-  const result: VideoResult = { frames: [] };
+  const result: VideoResult = { kind: 'video', frames: [] };
   try {
     onStep('Getting the audio…');
     try {
       const { frames } = await AudioExtract.extractFramesAsync(video.uri, Paths.cache.uri, FRAME_POSITIONS, FRAME_SIZE);
-      result.frames = frames.map((f) => ({ file: new File(f.uri), timeMs: f.timeMs }));
+      result.frames = frames.map((f) => ({ file: new File(f.uri), timeMs: f.timeMs, mediaType: 'image/jpeg' }));
     } catch {
       // No stills: the recipe keeps the post's thumbnail.
     }

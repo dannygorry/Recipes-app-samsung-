@@ -76,7 +76,8 @@ export async function extractRecipe(
     caption: string | null;
     transcript: string | null;
     author: string | null;
-    frames?: { base64: string; timeMs: number }[];
+    frames?: { base64: string; timeMs?: number; mediaType: string }[];
+    photoPost?: boolean; // the frames are a slideshow's photos, not stills from a video
     existingTags?: string[];
   },
 ): Promise<ExtractedRecipe> {
@@ -95,8 +96,20 @@ export async function extractRecipe(
           role: 'user',
           content: [
             ...(post.frames ?? []).flatMap((f, i) => [
-              { type: 'text' as const, text: `Still ${i} (at ${Math.round(f.timeMs / 1000)}s):` },
-              { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data: f.base64 } },
+              {
+                type: 'text' as const,
+                text: post.photoPost
+                  ? `Photo ${i} of the post:`
+                  : `Still ${i} (at ${Math.round((f.timeMs ?? 0) / 1000)}s):`,
+              },
+              {
+                type: 'image' as const,
+                source: {
+                  type: 'base64' as const,
+                  media_type: f.mediaType as 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif',
+                  data: f.base64,
+                },
+              },
             ]),
             {
               type: 'text' as const,
@@ -105,7 +118,13 @@ export async function extractRecipe(
                 `Creator: ${post.author ?? 'unknown'}`,
                 `<caption>\n${post.caption ?? '(none)'}\n</caption>`,
                 `<transcript>\n${post.transcript ?? '(not available)'}\n</transcript>`,
-                post.frames?.length ? `Stills: ${post.frames.length}, numbered from 0.` : 'No stills.',
+                post.photoPost
+                  ? `This is a photo post (a slideshow of ${post.frames?.length ?? 0} photos, numbered from 0), not a video. ` +
+                    'The recipe is often written on the photos: read the text on every photo. ' +
+                    'For photoFrame, pick the photo that best shows the finished dish.'
+                  : post.frames?.length
+                    ? `Stills: ${post.frames.length}, numbered from 0.`
+                    : 'No stills.',
                 `Tags already in the cook's book: ${post.existingTags?.length ? post.existingTags.join(', ') : '(none yet)'}`,
               ].join('\n\n'),
             },

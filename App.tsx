@@ -113,8 +113,10 @@ export default function App() {
       author: string | undefined,
       transcript: string | undefined,
       frames: VideoFrame[],
+      photoPost = false,
     ) => {
-      if (!text && !transcript) {
+      // A photo post's pictures can carry the whole recipe, even without a caption.
+      if (!text && !transcript && !(photoPost && frames.length)) {
         updateRecipe(id, { status: 'needs-caption', progress: undefined });
         return;
       }
@@ -127,7 +129,7 @@ export default function App() {
       updateRecipe(id, { progress: 'Writing the recipe…' });
       try {
         const stills = await Promise.all(
-          frames.map(async (f) => ({ base64: await f.file.base64(), timeMs: f.timeMs })),
+          frames.map(async (f) => ({ base64: await f.file.base64(), timeMs: f.timeMs, mediaType: f.mediaType })),
         ).catch(() => []);
         const existingTags = tagCounts(recipesRef.current).map((t) => t.tag);
         const {
@@ -141,6 +143,7 @@ export default function App() {
           transcript: transcript || null,
           author: author ?? null,
           frames: stills,
+          photoPost,
           existingTags,
         });
         const latest = recipesRef.current.find((r) => r.id === id);
@@ -197,7 +200,9 @@ export default function App() {
       // Listen to the video and take stills from it, unless we already have its transcript.
       let transcript = relisten ? undefined : current.transcript;
       let frames: VideoFrame[] = [];
-      if (transcript === undefined && canListen()) {
+      let photoPost = false;
+      // Photo posts have no transcript to reuse, so their photos are fetched every time.
+      if ((transcript === undefined || current.photoPost) && canListen()) {
         try {
           const video = await processVideo(
             current.url,
@@ -211,13 +216,14 @@ export default function App() {
           );
           transcript = video.transcript;
           frames = video.frames;
-          updateRecipe(id, { transcript, transcriptNote: video.transcriptNote });
+          photoPost = video.kind === 'photos';
+          updateRecipe(id, { transcript, transcriptNote: video.transcriptNote, photoPost: photoPost || undefined });
         } catch (e) {
           updateRecipe(id, { transcriptNote: listenErrorMessage(e) });
         }
       }
       try {
-        await finishRecipe(id, current, text, author, transcript, frames);
+        await finishRecipe(id, current, text, author, transcript, frames, photoPost);
       } finally {
         deleteQuietly(...frames.map((f) => f.file)); // the kept still was already copied
       }

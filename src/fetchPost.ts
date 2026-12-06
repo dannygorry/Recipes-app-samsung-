@@ -7,6 +7,7 @@ import {
   parseInstagramEmbed,
   type InstagramPost,
 } from './instagramPage';
+import { parseTikTokPage } from './videoPage';
 
 export type PostInfo = {
   caption: string | null;
@@ -30,6 +31,9 @@ export async function fetchPostInfo(url: string, instagram?: InstagramLogin): Pr
   if (/tiktok\.com/i.test(url)) {
     const fromOembed = await fetchTikTokOembed(url).catch(() => null);
     if (fromOembed?.caption) return fromOembed;
+    // oEmbed doesn't cover every post (e.g. some photo posts); the page itself has the caption too.
+    const fromPage = await fetchTikTokPageInfo(url).catch(() => null);
+    if (fromPage?.caption) return { ...fromPage, thumbnailUrl: fromPage.thumbnailUrl ?? fromOembed?.thumbnailUrl ?? null };
   }
   return fetchPageMeta(url);
 }
@@ -72,6 +76,15 @@ async function fetchInstagram(url: string, login?: InstagramLogin): Promise<Post
     if (meta) post = { ...meta, videoUrl: null };
   }
   return { ...post, note: post.videoUrl ? undefined : 'Connect Instagram in Settings to get the video.' };
+}
+
+async function fetchTikTokPageInfo(url: string): Promise<PostInfo> {
+  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
+  if (!res.ok) throw new Error(`TikTok returned ${res.status}`);
+  const html = await res.text();
+  const post = parseTikTokPage(html);
+  const og = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1];
+  return { caption: post.caption, author: post.author, thumbnailUrl: og ? decodeEntities(og) : null };
 }
 
 async function fetchTikTokOembed(url: string): Promise<PostInfo> {
