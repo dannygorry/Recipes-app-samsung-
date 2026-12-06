@@ -1,22 +1,77 @@
-// Gets what we can about a TikTok / Instagram post without logging in:
-// the caption, the creator and a thumbnail.
+// Gets what we can about a TikTok / Instagram post: the caption, the creator, a thumbnail and,
+// for Instagram, the video's address.
+import {
+  embedUrl,
+  instagramShortcode,
+  isInstagramShareLink,
+  parseInstagramEmbed,
+  type InstagramPost,
+} from './instagramPage';
 
 export type PostInfo = {
   caption: string | null;
   author: string | null;
   thumbnailUrl: string | null;
+  videoUrl?: string | null; // a direct video file, when the post gave one
+  note?: string; // why something is missing
+};
+
+export type InstagramLogin = {
+  connected: () => Promise<boolean>;
+  fetch: (shortcode: string) => Promise<InstagramPost>;
 };
 
 // A phone browser user agent: Instagram serves its share tags to these.
 const USER_AGENT =
   'Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
 
-export async function fetchPostInfo(url: string): Promise<PostInfo> {
+export async function fetchPostInfo(url: string, instagram?: InstagramLogin): Promise<PostInfo> {
+  if (/instagram\.com/i.test(url)) return fetchInstagram(url, instagram);
   if (/tiktok\.com/i.test(url)) {
     const fromOembed = await fetchTikTokOembed(url).catch(() => null);
     if (fromOembed?.caption) return fromOembed;
   }
   return fetchPageMeta(url);
+}
+
+// The public embed page first (no login), then the user's login for whatever is still missing.
+async function fetchInstagram(url: string, login?: InstagramLogin): Promise<PostInfo> {
+  let shortcode = instagramShortcode(url);
+  if (!shortcode && isInstagramShareLink(url)) {
+    const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } }).catch(() => null);
+    shortcode = res?.url ? instagramShortcode(res.url) : null;
+  }
+  if (!shortcode) return fetchPageMeta(url);
+
+  let post: PostInfo = { caption: null, author: null, thumbnailUrl: null, videoUrl: null };
+  try {
+    const res = await fetch(embedUrl(shortcode), { headers: { 'User-Agent': USER_AGENT } });
+    if (res.ok) post = parseInstagramEmbed(await res.text());
+  } catch {
+    // Try the login next.
+  }
+  if (post.caption && post.videoUrl) return post;
+
+  if (login && (await login.connected().catch(() => false))) {
+    try {
+      const full = await login.fetch(shortcode);
+      return {
+        caption: full.caption ?? post.caption,
+        author: full.author ?? post.author,
+        thumbnailUrl: post.thumbnailUrl ?? full.thumbnailUrl,
+        videoUrl: full.videoUrl ?? post.videoUrl,
+        note: full.videoUrl ? undefined : "Instagram didn't give the video.",
+      };
+    } catch (e) {
+      return { ...post, note: e instanceof Error ? e.message : "Couldn't read the post with your Instagram login." };
+    }
+  }
+  if (!post.caption && !post.thumbnailUrl) {
+    // The embed page failed entirely; the normal page sometimes still has share tags.
+    const meta = await fetchPageMeta(url).catch(() => null);
+    if (meta) post = { ...meta, videoUrl: null };
+  }
+  return { ...post, note: post.videoUrl ? undefined : 'Connect Instagram in Settings to get the video.' };
 }
 
 async function fetchTikTokOembed(url: string): Promise<PostInfo> {

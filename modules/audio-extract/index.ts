@@ -12,6 +12,8 @@ type AudioExtractModule = {
     fractions: number[],
     maxSize: number,
   ): Promise<{ durationMs: number; frames: { uri: string; timeMs: number }[] }>;
+  cookieNames(url: string): string[];
+  clearCookiesAsync(): Promise<boolean>;
 };
 
 // Null in Expo Go and on platforms without the native module.

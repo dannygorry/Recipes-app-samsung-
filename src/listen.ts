@@ -23,12 +23,17 @@ export function canListen(): boolean {
 }
 
 // Throws only if the video can't be downloaded; other failures are reported in the result.
-export async function processVideo(url: string, onStep: (step: string) => void): Promise<VideoResult> {
+export async function processVideo(
+  url: string,
+  onStep: (step: string) => void,
+  findVideo?: () => Promise<{ url: string | null; note?: string }>,
+): Promise<VideoResult> {
   if (!canListen() || !AudioExtract) {
     throw new TranscribeError('Listening to videos needs the installed app (not Expo Go) on Android.');
   }
   onStep('Downloading video…');
-  const video = await downloadVideo(url);
+  const direct = findVideo ? await findVideo().catch(() => ({ url: null, note: undefined })) : undefined;
+  const video = await downloadVideo(url, direct?.url, direct?.note);
   const wav = new File(Paths.cache, `audio-${Date.now()}.wav`);
   const result: VideoResult = { frames: [] };
   try {

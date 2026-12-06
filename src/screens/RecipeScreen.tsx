@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Swap } from '../ai';
+import { canUseInstagramLogin, isInstagramConnected } from '../instagram';
 import { normalizeTag } from '../search';
 import type { Recipe } from '../storage';
 import { fonts, radius, useTheme } from '../theme';
@@ -37,6 +38,7 @@ type Props = {
   onAddToShopping: (lines: string[]) => number; // returns how many were added
   onOpenShopping: () => void;
   onFindSwaps: () => Promise<Swap[]>;
+  onConnectInstagram: () => void;
 };
 
 export function RecipeScreen({
@@ -53,6 +55,7 @@ export function RecipeScreen({
   onAddToShopping,
   onOpenShopping,
   onFindSwaps,
+  onConnectInstagram,
 }: Props) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -170,6 +173,10 @@ export function RecipeScreen({
                 </Pressable>
               )}
             </Card>
+          )}
+
+          {recipe.source === 'Instagram' && !busy && (!recipe.caption || recipe.transcript === undefined) && (
+            <InstagramHelp hasCaption={!!recipe.caption} onConnect={onConnectInstagram} onRetry={onRelisten} />
           )}
 
           {r?.filledGaps && (
@@ -442,6 +449,40 @@ export function RecipeScreen({
         <IconButton name="play" label="Watch video" onImage={!pastHero} onPress={() => Linking.openURL(recipe.url)} />
       </View>
     </View>
+  );
+}
+
+// Shown when Instagram hid the post. Connecting usually fixes it.
+function InstagramHelp({
+  hasCaption,
+  onConnect,
+  onRetry,
+}: {
+  hasCaption: boolean;
+  onConnect: () => void;
+  onRetry: () => void;
+}) {
+  const [connected, setConnected] = useState<boolean | null>(null);
+  useEffect(() => {
+    isInstagramConnected().then(setConnected);
+  }, []);
+  if (connected === null || !canUseInstagramLogin()) return null;
+  return (
+    <Card style={{ marginTop: 20 }}>
+      <View style={{ flexDirection: 'row', gap: 12 }}>
+        <Icon name="logo-instagram" />
+        <Body style={{ flex: 1, fontSize: 15, lineHeight: 21 }}>
+          {connected
+            ? `Instagram didn't give the ${hasCaption ? 'video' : 'caption'} this time. Try again, or paste the caption below.`
+            : `Instagram hid this post's ${hasCaption ? 'video' : 'caption and video'}. Connect your Instagram once and the app can read Reels you share.`}
+        </Body>
+      </View>
+      {connected ? (
+        <Button title="Try again" icon="refresh" variant="outline" onPress={onRetry} style={{ marginTop: 14 }} />
+      ) : (
+        <Button title="Connect Instagram" icon="logo-instagram" onPress={onConnect} style={{ marginTop: 14 }} />
+      )}
+    </Card>
   );
 }
 

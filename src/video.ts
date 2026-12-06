@@ -11,19 +11,22 @@ const MAX_BYTES = 150 * 1024 * 1024;
 
 export class VideoError extends Error {}
 
-export async function downloadVideo(url: string): Promise<File> {
-  const pageRes = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
-  if (!pageRes.ok) throw new VideoError(`The video page returned ${pageRes.status}.`);
-  const html = await pageRes.text();
-  const pageUrl = pageRes.url || url;
-
-  const videoUrl = /tiktok\.com/i.test(pageUrl) ? findTikTokVideoUrl(html) : findGenericVideoUrl(html);
+// `directUrl` is the video file itself when it's already known (Instagram); otherwise the page is searched.
+// `missingNote` explains why there's no video if the page doesn't have one either.
+export async function downloadVideo(url: string, directUrl?: string | null, missingNote?: string): Promise<File> {
+  let videoUrl = directUrl ?? null;
+  let pageUrl = url;
   if (!videoUrl) {
-    throw new VideoError(
-      /instagram\.com/i.test(pageUrl)
-        ? "Instagram didn't share the video without logging in."
-        : "Couldn't find the video on that page.",
-    );
+    if (/instagram\.com/i.test(url)) {
+      // Instagram's normal page never has the video for apps; the embed page and login were already tried.
+      throw new VideoError(missingNote ?? "Instagram didn't share the video. Connect Instagram in Settings to get it.");
+    }
+    const pageRes = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
+    if (!pageRes.ok) throw new VideoError(`The video page returned ${pageRes.status}.`);
+    const html = await pageRes.text();
+    pageUrl = pageRes.url || url;
+    videoUrl = /tiktok\.com/i.test(pageUrl) ? findTikTokVideoUrl(html) : findGenericVideoUrl(html);
+    if (!videoUrl) throw new VideoError("Couldn't find the video on that page.");
   }
 
   // Same client as the page request, so any cookies the site set are sent too.

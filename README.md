@@ -51,6 +51,15 @@ alone and the recipe screen says why. Listening only works in the installed app,
 - On a recipe, tap a tag to see everything with it, or tap Edit to add and remove tags. Your own edits are kept if the recipe is remade.
 - Recipes saved before tags existed get them when you tap Remake recipe, or you can add them yourself.
 
+## Instagram
+
+Instagram hides most Reels from apps that aren't logged in. The app tries two things:
+
+1. **No login:** Instagram's public embed page, which usually has the caption and sometimes the video.
+2. **Your login (optional):** Settings → Connect Instagram opens Instagram's own login page inside the app. After that, a hidden in-app browser asks Instagram for the post's caption and video, like instagram.com does. The password goes only to Instagram; the app keeps only the browser's login cookies. Disconnect in Settings at any time.
+
+Neither route is an official Instagram API, so they may break when Instagram changes, and the login route goes against Instagram's terms for automated use. Keep it to your own recipes. If the login expires, the app asks you to connect again.
+
 ## Shopping list
 
 - On a recipe, tick what you already have, then tap **Add to shopping list**. The rest go on the list, grouped by recipe. Adding the same recipe again doesn't duplicate lines.

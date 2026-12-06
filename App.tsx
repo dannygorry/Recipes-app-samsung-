@@ -11,7 +11,8 @@ import { useIncomingShare } from 'expo-sharing';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, View } from 'react-native';
 import { extractRecipe, RecipeError, suggestSwaps } from './src/ai';
-import { fetchPostInfo } from './src/fetchPost';
+import { fetchPostInfo, type InstagramLogin, type PostInfo } from './src/fetchPost';
+import { fetchInstagramWithLogin, InstagramBridge, InstagramLoginScreen, isInstagramConnected } from './src/instagram';
 import {
   canListen,
   deleteLeftoverMedia,
@@ -32,7 +33,14 @@ import { EMPTY_FILTER, normalizeTags, tagCounts, type ListFilter } from './src/s
 import { addFromRecipe, addOwnItem, loadShopping, saveShopping, type ShoppingItem } from './src/shopping';
 import { loadRecipes, saveRecipes, type Recipe } from './src/storage';
 
-type Screen = { name: 'list' } | { name: 'recipe'; id: string } | { name: 'settings' } | { name: 'shopping' };
+type Screen =
+  | { name: 'list' }
+  | { name: 'recipe'; id: string }
+  | { name: 'settings' }
+  | { name: 'shopping' }
+  | { name: 'instagram'; back: Screen };
+
+const instagramLogin: InstagramLogin = { connected: isInstagramConnected, fetch: fetchInstagramWithLogin };
 
 export default function App() {
   const [fontsLoaded] = useFonts({
@@ -86,7 +94,7 @@ export default function App() {
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (screen.name === 'list') return false;
-      setScreen({ name: 'list' });
+      setScreen(screen.name === 'instagram' ? screen.back : { name: 'list' });
       return true;
     });
     return () => sub.remove();
@@ -171,20 +179,18 @@ export default function App() {
         ...(caption ? { caption } : {}),
       });
 
+      // Fetched at most once per run, and only when needed: for the caption, or for Instagram's video address.
+      let postPromise: Promise<PostInfo | null> | null = null;
+      const getPost = () => (postPromise ??= fetchPostInfo(current.url, instagramLogin).catch(() => null));
+
       let text = caption ?? current.caption;
       let author = current.author;
       if (!text) {
-        try {
-          const post = await fetchPostInfo(current.url);
+        const post = await getPost();
+        if (post) {
           text = post.caption ?? undefined;
-          author = post.author ?? undefined;
-          updateRecipe(id, {
-            caption: text,
-            author,
-            thumbnailUrl: post.thumbnailUrl ?? current.thumbnailUrl,
-          });
-        } catch {
-          // Fall through: the user can paste the caption by hand.
+          author = post.author ?? author;
+          updateRecipe(id, { caption: text, author, thumbnailUrl: post.thumbnailUrl ?? current.thumbnailUrl });
         }
       }
 
@@ -193,7 +199,16 @@ export default function App() {
       let frames: VideoFrame[] = [];
       if (transcript === undefined && canListen()) {
         try {
-          const video = await processVideo(current.url, (step) => updateRecipe(id, { progress: step }));
+          const video = await processVideo(
+            current.url,
+            (step) => updateRecipe(id, { progress: step }),
+            current.source === 'Instagram'
+              ? async () => {
+                  const post = await getPost();
+                  return { url: post?.videoUrl ?? null, note: post?.note };
+                }
+              : undefined,
+          );
           transcript = video.transcript;
           frames = video.frames;
           updateRecipe(id, { transcript, transcriptNote: video.transcriptNote });
@@ -291,14 +306,29 @@ export default function App() {
   );
 
   const toList = () => setScreen({ name: 'list' });
+
+  // After logging in to Instagram, retry the Instagram recipes that couldn't be read.
+  const onInstagramDone = (connected: boolean) => {
+    if (screen.name === 'instagram') setScreen(screen.back);
+    if (!connected) return;
+    recipesRef.current
+      .filter((r) => r.source === 'Instagram' && r.status !== 'processing' && (!r.caption || r.transcript === undefined))
+      .forEach((r) => makeRecipe(r.id, { relisten: true }));
+  };
   const unticked = shopping.filter((i) => !i.checked).length;
 
   if (!fontsLoaded) return <View style={{ flex: 1, backgroundColor: c.bg }} />;
 
   return (
     <SafeAreaProvider>
-      {screen.name === 'settings' ? (
-        <SettingsScreen onBack={toList} onKeySaved={retryWaitingForKey} />
+      {screen.name === 'instagram' ? (
+        <InstagramLoginScreen onDone={onInstagramDone} />
+      ) : screen.name === 'settings' ? (
+        <SettingsScreen
+          onBack={toList}
+          onKeySaved={retryWaitingForKey}
+          onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'settings' } })}
+        />
       ) : screen.name === 'shopping' ? (
         <ShoppingScreen
           items={shopping}
@@ -324,6 +354,7 @@ export default function App() {
           }}
           onOpenShopping={() => setScreen({ name: 'shopping' })}
           onFindSwaps={() => findSwaps(open.id)}
+          onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'recipe', id: open.id } })}
           onBack={() => setScreen({ name: 'list' })}
           onMakeRecipe={(caption) => makeRecipe(open.id, { caption })}
           onRelisten={() => makeRecipe(open.id, { relisten: true })}
@@ -358,6 +389,7 @@ export default function App() {
           onShopping={() => setScreen({ name: 'shopping' })}
         />
       )}
+      <InstagramBridge />
       {/* The recipe page sets its own status bar, to match its photo header. */}
       {!open && <StatusBar style={dark ? 'light' : 'dark'} />}
     </SafeAreaProvider>

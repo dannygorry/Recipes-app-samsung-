@@ -1,21 +1,25 @@
 import { useEffect, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { canUseInstagramLogin, disconnectInstagram, isInstagramConnected } from '../instagram';
 import { getApiKey, setApiKey } from '../settings';
 import { fonts, radius, useTheme } from '../theme';
 import { Body, Button, Card, Display, Icon, IconButton, Label } from '../ui';
 
-type Props = { onBack: () => void; onKeySaved: () => void };
+type Props = { onBack: () => void; onKeySaved: () => void; onConnectInstagram: () => void };
 
-export function SettingsScreen({ onBack, onKeySaved }: Props) {
+export function SettingsScreen({ onBack, onKeySaved, onConnectInstagram }: Props) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const [hasKey, setHasKey] = useState(false);
   const [input, setInput] = useState('');
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
 
+  const [instagram, setInstagram] = useState(false);
+
   useEffect(() => {
     getApiKey().then((k) => setHasKey(!!k));
+    isInstagramConnected().then(setInstagram);
   }, []);
 
   async function save() {
@@ -89,6 +93,38 @@ export function SettingsScreen({ onBack, onKeySaved }: Props) {
         <Button title="Save key" onPress={save} disabled={!input.trim()} style={{ marginTop: 14 }} />
         {hasKey && <Button title="Remove key" variant="danger" onPress={remove} style={{ marginTop: 10 }} />}
       </Card>
+
+      {canUseInstagramLogin() && (
+        <Card style={{ marginTop: 16 }}>
+          <View style={styles.cardHeader}>
+            <Icon name="logo-instagram" />
+            <Label style={{ fontSize: 16, flex: 1 }}>Instagram</Label>
+            <View style={[styles.statusPill, { backgroundColor: instagram ? c.inverse : c.surfaceAlt }]}>
+              <Label style={{ fontSize: 12, color: instagram ? c.onInverse : c.textMuted }}>
+                {instagram ? 'Connected' : 'Not connected'}
+              </Label>
+            </View>
+          </View>
+          <Body muted style={{ fontSize: 14, lineHeight: 21, marginTop: 12 }}>
+            Instagram hides most Reels from apps that aren't logged in. Log in once here and the app reads the
+            caption and video of Reels you share to it, like a browser would. Your password goes only to Instagram.
+            This isn't an official Instagram feature, so use it for your own recipes only.
+          </Body>
+          {instagram ? (
+            <Button
+              title="Disconnect Instagram"
+              variant="danger"
+              onPress={async () => {
+                await disconnectInstagram();
+                setInstagram(false);
+              }}
+              style={{ marginTop: 14 }}
+            />
+          ) : (
+            <Button title="Connect Instagram" icon="logo-instagram" onPress={onConnectInstagram} style={{ marginTop: 14 }} />
+          )}
+        </Card>
+      )}
 
       <Card style={{ marginTop: 16 }}>
         <View style={styles.cardHeader}>
