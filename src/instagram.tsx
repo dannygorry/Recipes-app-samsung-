@@ -3,7 +3,7 @@
 // The password goes only to Instagram: the app never sees it, and only keeps the browser's cookies.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { AudioExtract } from '../modules/audio-extract';
@@ -146,20 +146,59 @@ export function InstagramBridge() {
 
 // ---- Logging in ----
 
+// Reports, from inside the page, whether Instagram's logged-in marker cookie is there.
+// (The login cookie itself is hidden from pages; the app also checks that one directly.)
+const LOGIN_PROBE = `(function () {
+  function report() {
+    try {
+      window.ReactNativeWebView.postMessage(/(^|; )ds_user_id=/.test(document.cookie) ? 'logged-in' : 'logged-out');
+    } catch (e) {}
+  }
+  report();
+  setInterval(report, 1000);
+})();
+true;`;
+
 export function InstagramLoginScreen({ onDone }: { onDone: (connected: boolean) => void }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const [connected, setConnected] = useState(false);
+  const [hint, setHint] = useState<string | null>(null);
   const doneRef = useRef(false);
 
-  async function check() {
+  function hasSession(): boolean {
+    try {
+      return AudioExtract?.cookieNames(SITE).includes('sessionid') ?? false;
+    } catch {
+      return false;
+    }
+  }
+
+  async function markConnected() {
     if (doneRef.current) return;
-    const ok = AudioExtract ? AudioExtract.cookieNames(SITE).includes('sessionid') : false;
-    if (!ok) return;
     doneRef.current = true;
     setConnected(true);
     await AsyncStorage.setItem(FLAG, '1');
-    setTimeout(() => onDone(true), 1200);
+    setTimeout(() => onDone(true), 1500);
+  }
+
+  // Instagram changes screens inside the page after logging in, without a new page load,
+  // so keep checking rather than waiting for one.
+  useEffect(() => {
+    if (connected) return;
+    const t = setInterval(() => {
+      if (hasSession()) markConnected();
+    }, 1000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [connected]);
+
+  function done() {
+    if (connected || hasSession()) {
+      markConnected();
+      return;
+    }
+    setHint("You're not logged in yet. Finish logging in on the Instagram page, then tap Done.");
   }
 
   return (
@@ -169,10 +208,20 @@ export function InstagramLoginScreen({ onDone }: { onDone: (connected: boolean) 
         <View style={{ flex: 1 }}>
           <Display size={26}>Instagram</Display>
           <Label muted style={{ fontSize: 12 }}>
-            {connected ? 'Connected' : 'Log in to let Recipe Reels read posts'}
+            {connected ? 'Connected' : 'Log in, then tap Done'}
           </Label>
         </View>
+        {!connected && (
+          <Pressable onPress={done} hitSlop={10} style={[styles.done, { backgroundColor: c.inverse }]}>
+            <Label style={{ color: c.onInverse }}>Done</Label>
+          </Pressable>
+        )}
       </View>
+      {hint && !connected && (
+        <View style={[styles.hint, { backgroundColor: c.noteBg }]}>
+          <Body style={{ fontSize: 14, lineHeight: 20 }}>{hint}</Body>
+        </View>
+      )}
       {connected ? (
         <View style={styles.connected}>
           <Display size={40}>Connected</Display>
@@ -183,8 +232,13 @@ export function InstagramLoginScreen({ onDone }: { onDone: (connected: boolean) 
       ) : (
         <WebView
           source={{ uri: `${SITE}/accounts/login/` }}
-          onNavigationStateChange={() => check()}
-          onLoadEnd={() => check()}
+          injectedJavaScript={LOGIN_PROBE}
+          onMessage={(e) => {
+            if (e.nativeEvent.data === 'logged-in') markConnected();
+          }}
+          // Keep everything in this page: don't try to open the Instagram app or new windows.
+          onShouldStartLoadWithRequest={(req) => /^https?:/i.test(req.url)}
+          setSupportMultipleWindows={false}
           javaScriptEnabled
           domStorageEnabled
           thirdPartyCookiesEnabled
@@ -205,5 +259,7 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  done: { borderRadius: 999, paddingHorizontal: 16, paddingVertical: 8 },
+  hint: { padding: 14 },
   connected: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32 },
 });

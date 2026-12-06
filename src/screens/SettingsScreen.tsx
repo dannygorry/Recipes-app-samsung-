@@ -24,13 +24,14 @@ export function SettingsScreen({ onBack, onKeySaved, onConnectInstagram }: Props
   }, []);
 
   async function save() {
-    const key = input.trim();
+    const key = input.trim().replace(/^["']|["']$/g, '');
     if (key.startsWith('sk-ant-')) {
       setMessage({ text: 'That\'s a Claude key. The app now uses a free Gemini key instead.', isError: true });
       return;
     }
-    if (!key.startsWith('AIza')) {
-      setMessage({ text: 'That doesn\'t look like a Gemini API key. It should start with "AIza".', isError: true });
+    // Google's key formats vary, so only catch obvious paste mistakes; Gemini itself checks the key.
+    if (key.length < 20 || /\s/.test(key)) {
+      setMessage({ text: 'That doesn\'t look like a whole API key. Copy it again from Google AI Studio.', isError: true });
       return;
     }
     await setApiKey(key);
@@ -85,7 +86,7 @@ export function SettingsScreen({ onBack, onKeySaved, onConnectInstagram }: Props
 
         <TextInput
           style={[styles.input, { backgroundColor: c.bg, borderColor: c.border, color: c.text }]}
-          placeholder={hasKey ? 'Paste a new key to replace it' : 'AIza…'}
+          placeholder={hasKey ? 'Paste a new key to replace it' : 'Paste your Gemini API key'}
           placeholderTextColor={c.textFaint}
           value={input}
           onChangeText={setInput}
