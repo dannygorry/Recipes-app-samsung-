@@ -15,7 +15,7 @@ type Props = {
 export function statusLabel(r: Recipe): string | null {
   switch (r.status) {
     case 'processing':
-      return 'Making recipe…';
+      return r.progress ?? 'Making recipe…';
     case 'needs-key':
       return 'Add your API key in Settings';
     case 'error':

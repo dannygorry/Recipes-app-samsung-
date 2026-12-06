@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler } from 'react-native';
 import { extractRecipe, RecipeError } from './src/ai';
 import { fetchPostInfo } from './src/fetchPost';
+import { canListen, listenErrorMessage, transcribeVideo } from './src/listen';
 import { detectSource, extractUrl } from './src/links';
 import { ListScreen } from './src/screens/ListScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
@@ -46,12 +47,19 @@ export default function App() {
     setRecipes((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   }, []);
 
-  // Link -> caption -> Claude -> recipe. Pass `caption` to skip fetching and use that text instead.
+  // Link -> caption + video transcript -> Claude -> recipe.
+  // `caption` replaces the post text; `relisten` downloads and transcribes the video again.
   const makeRecipe = useCallback(
-    async (id: string, caption?: string) => {
+    async (id: string, opts: { caption?: string; relisten?: boolean } = {}) => {
+      const { caption, relisten } = opts;
       const current = recipesRef.current.find((r) => r.id === id);
       if (!current) return;
-      updateRecipe(id, { status: 'processing', error: undefined, ...(caption ? { caption } : {}) });
+      updateRecipe(id, {
+        status: 'processing',
+        error: undefined,
+        progress: 'Reading the post…',
+        ...(caption ? { caption } : {}),
+      });
 
       let text = caption ?? current.caption;
       let author = current.author;
@@ -69,26 +77,40 @@ export default function App() {
           // Fall through: the user can paste the caption by hand.
         }
       }
-      if (!text) {
-        updateRecipe(id, { status: 'needs-caption' });
+
+      // Listen to the video, unless we already have its transcript.
+      let transcript = relisten ? undefined : current.transcript;
+      if (transcript === undefined && canListen()) {
+        try {
+          transcript = await transcribeVideo(current.url, (step) => updateRecipe(id, { progress: step }));
+          updateRecipe(id, { transcript, transcriptNote: transcript ? undefined : 'No speech in this video.' });
+        } catch (e) {
+          updateRecipe(id, { transcriptNote: listenErrorMessage(e) });
+        }
+      }
+
+      if (!text && !transcript) {
+        updateRecipe(id, { status: 'needs-caption', progress: undefined });
         return;
       }
 
       const apiKey = await getApiKey();
       if (!apiKey) {
-        updateRecipe(id, { status: 'needs-key' });
+        updateRecipe(id, { status: 'needs-key', progress: undefined });
         return;
       }
+      updateRecipe(id, { progress: 'Writing the recipe…' });
       try {
         const { isRecipe: _ignored, ...recipe } = await extractRecipe(apiKey, {
           url: current.url,
-          caption: text,
+          caption: text ?? null,
+          transcript: transcript || null,
           author: author ?? null,
         });
-        updateRecipe(id, { status: 'ready', recipe });
+        updateRecipe(id, { status: 'ready', recipe, progress: undefined });
       } catch (e) {
         const msg = e instanceof RecipeError ? e.message : 'Something went wrong making this recipe.';
-        updateRecipe(id, { status: 'error', error: msg });
+        updateRecipe(id, { status: 'error', error: msg, progress: undefined });
       }
     },
     [updateRecipe],
@@ -161,7 +183,9 @@ export default function App() {
         <RecipeScreen
           recipe={open}
           onBack={() => setScreen({ name: 'list' })}
-          onMakeRecipe={(caption) => makeRecipe(open.id, caption)}
+          onMakeRecipe={(caption) => makeRecipe(open.id, { caption })}
+          onRelisten={() => makeRecipe(open.id, { relisten: true })}
+          canListen={canListen()}
           onDelete={() => {
             setRecipes((prev) => prev.filter((r) => r.id !== open.id));
             setScreen({ name: 'list' });

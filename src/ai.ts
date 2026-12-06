@@ -17,8 +17,12 @@ const RecipeSchema = z.object({
 
 export type ExtractedRecipe = z.infer<typeof RecipeSchema>;
 
-const SYSTEM = `You turn the text of a cooking video post (TikTok or Instagram Reel) into a clean recipe card.
-The text is usually the caption, which may be short, full of hashtags and emojis, or written casually.
+const SYSTEM = `You turn a cooking video post (TikTok or Instagram Reel) into a clean recipe card.
+You get the post's caption and, when available, an automatic transcript of what is said in the video.
+The caption may be short, full of hashtags and emojis, or written casually. The transcript comes from
+speech recognition, so expect misheard words (especially ingredient names and numbers), no speaker labels,
+and lyrics from background music; use common sense and the caption to correct them.
+When the caption and transcript disagree, prefer the caption for amounts and the transcript for method.
 Ignore hashtags, promotions and calls to follow or like.
 Keep the creator's amounts and steps when they are given. When the caption leaves things out, fill them in
 with sensible, standard amounts and steps for that dish, and set filledGaps to true so the cook knows to check.
@@ -28,7 +32,7 @@ export class RecipeError extends Error {}
 
 export async function extractRecipe(
   apiKey: string,
-  post: { url: string; caption: string; author: string | null },
+  post: { url: string; caption: string | null; transcript: string | null; author: string | null },
 ): Promise<ExtractedRecipe> {
   const client = new Anthropic({ apiKey });
   let response;
@@ -43,7 +47,12 @@ export async function extractRecipe(
       messages: [
         {
           role: 'user',
-          content: `Link: ${post.url}\nCreator: ${post.author ?? 'unknown'}\n\nPost text:\n${post.caption}`,
+          content: [
+            `Link: ${post.url}`,
+            `Creator: ${post.author ?? 'unknown'}`,
+            `<caption>\n${post.caption ?? '(none)'}\n</caption>`,
+            `<transcript>\n${post.transcript ?? '(not available)'}\n</transcript>`,
+          ].join('\n\n'),
         },
       ],
     });

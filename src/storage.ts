@@ -12,6 +12,9 @@ export type Recipe = {
   status?: RecipeStatus; // missing on recipes saved before this feature: treated as 'needs-caption'
   error?: string;
   caption?: string;
+  transcript?: string; // what's said in the video, from on-device speech recognition
+  transcriptNote?: string; // why there's no transcript, if listening failed
+  progress?: string; // current step while processing
   author?: string;
   thumbnailUrl?: string;
   recipe?: Omit<ExtractedRecipe, 'isRecipe'>;
@@ -27,7 +30,9 @@ export async function loadRecipes(): Promise<Recipe[]> {
     if (!Array.isArray(parsed)) return [];
     // A recipe still 'processing' when the app closed was interrupted.
     return parsed.map((r: Recipe) =>
-      r.status === 'processing' ? { ...r, status: 'error', error: 'Interrupted. Tap Try again.' } : r,
+      r.status === 'processing'
+        ? { ...r, status: 'error', error: 'Interrupted. Open it and tap Make recipe.', progress: undefined }
+        : r,
     );
   } catch {
     return [];

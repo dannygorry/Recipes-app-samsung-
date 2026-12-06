@@ -10,10 +10,13 @@ type Props = {
   onMakeRecipe: (caption: string) => void;
   onDelete: () => void;
   onSettings: () => void;
+  onRelisten: () => void;
+  canListen: boolean;
 };
 
-export function RecipeScreen({ recipe, onBack, onMakeRecipe, onDelete, onSettings }: Props) {
+export function RecipeScreen({ recipe, onBack, onMakeRecipe, onDelete, onSettings, onRelisten, canListen }: Props) {
   const [caption, setCaption] = useState(recipe.caption ?? '');
+  const [showTranscript, setShowTranscript] = useState(false);
   useEffect(() => setCaption(recipe.caption ?? ''), [recipe.caption]);
   const r = recipe.recipe;
   const busy = recipe.status === 'processing';
@@ -85,10 +88,34 @@ export function RecipeScreen({ recipe, onBack, onMakeRecipe, onDelete, onSetting
         </>
       )}
 
+      <Text style={common.heading}>What's said in the video</Text>
+      {recipe.transcript ? (
+        <>
+          <Text style={styles.transcript} numberOfLines={showTranscript ? undefined : 4}>
+            {recipe.transcript}
+          </Text>
+          <Pressable onPress={() => setShowTranscript((v) => !v)}>
+            <Text style={common.link}>{showTranscript ? 'Show less' : 'Show all'}</Text>
+          </Pressable>
+        </>
+      ) : (
+        <Text style={common.muted}>
+          {busy
+            ? 'Listening…'
+            : recipe.transcriptNote ??
+              (canListen ? 'Not listened to yet.' : 'Listening to videos needs the installed app on Android.')}
+        </Text>
+      )}
+      {canListen && !busy && (
+        <Pressable onPress={onRelisten} style={{ marginTop: 8 }}>
+          <Text style={common.link}>{recipe.transcript ? 'Listen again and remake' : 'Listen to the video'}</Text>
+        </Pressable>
+      )}
+
       <Text style={common.heading}>Post text</Text>
       <Text style={[common.muted, { marginBottom: 8 }]}>
         {recipe.caption
-          ? 'The caption from the post. If the recipe is only said out loud in the video, add it here and remake the recipe.'
+          ? 'The caption from the post. You can edit it or add details, then remake the recipe.'
           : "Couldn't read the caption from this link. Paste the caption or type the recipe from the video here."}
       </Text>
       <TextInput
@@ -120,4 +147,5 @@ const styles = StyleSheet.create({
   warn: { backgroundColor: colors.warnBg, padding: 10, borderRadius: 8, marginTop: 12 },
   line: { fontSize: 16, lineHeight: 24, marginBottom: 4, color: colors.text },
   captionInput: { minHeight: 120 },
+  transcript: { fontSize: 15, lineHeight: 22, color: colors.text, fontStyle: 'italic', marginBottom: 4 },
 });

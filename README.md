@@ -18,9 +18,25 @@ A personal phone app that turns TikTok and Instagram Reels links into a recipe b
 - [x] Get the caption and thumbnail from a link
 - [x] Turn the caption into a structured recipe with Claude
 - [x] Recipe screen: ingredients, steps, notes, and a box to paste the recipe text when the caption is missing
-- [ ] Use the video's spoken audio when the caption has no recipe
+- [x] Listen to the video on the phone and use what's said, alongside the caption
 - [ ] Search and tags
 - [ ] Build for your own phone with EAS
+
+## Listening to the video
+
+When a recipe is added, the app also tries to use what's said in the video, entirely on the phone:
+
+1. Downloads the video from the link (`src/video.ts`). TikTok and Instagram don't offer an official
+   way to do this, so it is best-effort: it goes against their terms, can break when they change their
+   sites, and Instagram usually refuses without a login.
+2. Pulls out the audio as a 16 kHz mono WAV with a small native module (`modules/audio-extract`).
+3. Transcribes it with Android's on-device speech recognizer (`expo-speech-recognition`). Needs
+   Android 13+ and the offline speech model for your language; the app asks Android to download it
+   if it's missing. Android asks for the microphone permission, which the recognizer requires even
+   for files. Nothing is recorded.
+
+The transcript and caption both go to Claude. If listening fails, the recipe is made from the caption
+alone and the recipe screen says why. Listening only works in the installed app, not in Expo Go.
 
 ## Claude API key
 
