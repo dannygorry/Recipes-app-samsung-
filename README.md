@@ -15,10 +15,18 @@ A personal phone app that turns TikTok and Instagram Reels links into a recipe b
 - [x] Paste a link and keep a list of saved links
 - [x] Appear in Android's Share menu so you can send links straight from TikTok / Instagram
 - [x] Save recipes on the phone so they survive restarts
-- [ ] Get the caption and thumbnail from a link
-- [ ] Turn the caption (and transcript) into a structured recipe with an LLM
-- [ ] Recipe detail screen, search and tags
+- [x] Get the caption and thumbnail from a link
+- [x] Turn the caption into a structured recipe with Claude
+- [x] Recipe screen: ingredients, steps, notes, and a box to paste the recipe text when the caption is missing
+- [ ] Use the video's spoken audio when the caption has no recipe
+- [ ] Search and tags
 - [ ] Build for your own phone with EAS
+
+## Claude API key
+
+Recipes are written by Claude from the post's caption. In the app, open **Settings** and paste an
+API key from the [Claude Console](https://console.anthropic.com/settings/keys). The key is kept in
+Android's encrypted storage on the phone and only sent to Anthropic. Each recipe is one small request.
 
 ## Run it
 

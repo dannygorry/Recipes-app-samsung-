@@ -1,0 +1,75 @@
+import Anthropic from '@anthropic-ai/sdk';
+import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+import * as z from 'zod/v4';
+
+const RecipeSchema = z.object({
+  isRecipe: z.boolean().describe('False if the post is not about a dish or drink.'),
+  title: z.string(),
+  servings: z.string().nullable(),
+  totalTime: z.string().nullable().describe('For example "30 min". Null if unknown.'),
+  ingredients: z.array(z.string()).describe('One per line, with the amount first, e.g. "2 tbsp olive oil".'),
+  steps: z.array(z.string()),
+  notes: z.string().nullable().describe('Tips or substitutions from the post. Null if none.'),
+  filledGaps: z
+    .boolean()
+    .describe('True if you had to guess amounts, ingredients or steps that the text did not state.'),
+});
+
+export type ExtractedRecipe = z.infer<typeof RecipeSchema>;
+
+const SYSTEM = `You turn the text of a cooking video post (TikTok or Instagram Reel) into a clean recipe card.
+The text is usually the caption, which may be short, full of hashtags and emojis, or written casually.
+Ignore hashtags, promotions and calls to follow or like.
+Keep the creator's amounts and steps when they are given. When the caption leaves things out, fill them in
+with sensible, standard amounts and steps for that dish, and set filledGaps to true so the cook knows to check.
+Write steps as short, clear instructions. Use the units the creator used.`;
+
+export class RecipeError extends Error {}
+
+export async function extractRecipe(
+  apiKey: string,
+  post: { url: string; caption: string; author: string | null },
+): Promise<ExtractedRecipe> {
+  const client = new Anthropic({ apiKey });
+  let response;
+  try {
+    response = await client.beta.messages.parse({
+      model: 'claude-opus-5-5',
+      max_tokens: 16000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort: 'low', format: betaZodOutputFormat(RecipeSchema) },
+      system: SYSTEM,
+      messages: [
+        {
+          role: 'user',
+          content: `Link: ${post.url}\nCreator: ${post.author ?? 'unknown'}\n\nPost text:\n${post.caption}`,
+        },
+      ],
+    });
+  } catch (error) {
+    if (error instanceof Anthropic.AuthenticationError) {
+      throw new RecipeError('Your Anthropic API key was not accepted. Check it in Settings.');
+    }
+    if (error instanceof Anthropic.RateLimitError) {
+      throw new RecipeError('Too many requests right now. Try again in a minute.');
+    }
+    if (error instanceof Anthropic.APIConnectionError) {
+      throw new RecipeError('Could not reach Claude. Check your internet connection.');
+    }
+    if (error instanceof Anthropic.APIError) {
+      throw new RecipeError(`Claude returned an error (${error.status ?? 'unknown'}): ${error.message}`);
+    }
+    throw error;
+  }
+  if (response.stop_reason === 'refusal') {
+    throw new RecipeError('Claude declined to process this post.');
+  }
+  if (response.stop_reason === 'max_tokens' || !response.parsed_output) {
+    throw new RecipeError('Claude did not return a complete recipe. Try again.');
+  }
+  if (!response.parsed_output.isRecipe) {
+    throw new RecipeError("This post doesn't look like a recipe.");
+  }
+  return response.parsed_output;
+}

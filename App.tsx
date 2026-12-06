@@ -1,24 +1,22 @@
 import { StatusBar } from 'expo-status-bar';
 import { useIncomingShare } from 'expo-sharing';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  Alert,
-  FlatList,
-  Linking,
-  Pressable,
-  SafeAreaView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { BackHandler } from 'react-native';
+import { extractRecipe, RecipeError } from './src/ai';
+import { fetchPostInfo } from './src/fetchPost';
 import { detectSource, extractUrl } from './src/links';
+import { ListScreen } from './src/screens/ListScreen';
+import { RecipeScreen } from './src/screens/RecipeScreen';
+import { SettingsScreen } from './src/screens/SettingsScreen';
+import { getApiKey } from './src/settings';
 import { loadRecipes, saveRecipes, type Recipe } from './src/storage';
 
+type Screen = { name: 'list' } | { name: 'recipe'; id: string } | { name: 'settings' };
+
 export default function App() {
-  const [input, setInput] = useState('');
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [screen, setScreen] = useState<Screen>({ name: 'list' });
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
   const { sharedPayloads, clearSharedPayloads } = useIncomingShare();
   const recipesRef = useRef<Recipe[]>([]);
@@ -34,20 +32,97 @@ export default function App() {
     if (loaded) saveRecipes(recipes).catch(() => setMessage({ text: 'Could not save.', isError: true }));
   }, [recipes, loaded]);
 
-  // Returns true if the text contained a link.
-  const addFromText = useCallback((text: string): boolean => {
-    const url = extractUrl(text);
-    if (!url) return false;
-    if (recipesRef.current.some((r) => r.url === url)) {
-      setMessage({ text: 'Already in your book.', isError: false });
+  // Android back button returns to the list.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (screen.name === 'list') return false;
+      setScreen({ name: 'list' });
       return true;
-    }
-    const recipe: Recipe = { id: `${Date.now()}`, url, source: detectSource(url), addedAt: Date.now() };
-    recipesRef.current = [recipe, ...recipesRef.current];
-    setRecipes(recipesRef.current);
-    setMessage({ text: 'Added to your book.', isError: false });
-    return true;
+    });
+    return () => sub.remove();
+  }, [screen]);
+
+  const updateRecipe = useCallback((id: string, patch: Partial<Recipe>) => {
+    setRecipes((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   }, []);
+
+  // Link -> caption -> Claude -> recipe. Pass `caption` to skip fetching and use that text instead.
+  const makeRecipe = useCallback(
+    async (id: string, caption?: string) => {
+      const current = recipesRef.current.find((r) => r.id === id);
+      if (!current) return;
+      updateRecipe(id, { status: 'processing', error: undefined, ...(caption ? { caption } : {}) });
+
+      let text = caption ?? current.caption;
+      let author = current.author;
+      if (!text) {
+        try {
+          const post = await fetchPostInfo(current.url);
+          text = post.caption ?? undefined;
+          author = post.author ?? undefined;
+          updateRecipe(id, {
+            caption: text,
+            author,
+            thumbnailUrl: post.thumbnailUrl ?? current.thumbnailUrl,
+          });
+        } catch {
+          // Fall through: the user can paste the caption by hand.
+        }
+      }
+      if (!text) {
+        updateRecipe(id, { status: 'needs-caption' });
+        return;
+      }
+
+      const apiKey = await getApiKey();
+      if (!apiKey) {
+        updateRecipe(id, { status: 'needs-key' });
+        return;
+      }
+      try {
+        const { isRecipe: _ignored, ...recipe } = await extractRecipe(apiKey, {
+          url: current.url,
+          caption: text,
+          author: author ?? null,
+        });
+        updateRecipe(id, { status: 'ready', recipe });
+      } catch (e) {
+        const msg = e instanceof RecipeError ? e.message : 'Something went wrong making this recipe.';
+        updateRecipe(id, { status: 'error', error: msg });
+      }
+    },
+    [updateRecipe],
+  );
+
+  // Returns true if the text contained a link.
+  const addFromText = useCallback(
+    (text: string): boolean => {
+      const url = extractUrl(text);
+      if (!url) {
+        setMessage({ text: 'Paste a full link starting with http(s)://', isError: true });
+        return false;
+      }
+      const existing = recipesRef.current.find((r) => r.url === url);
+      if (existing) {
+        setMessage({ text: 'Already in your book.', isError: false });
+        setScreen({ name: 'recipe', id: existing.id });
+        return true;
+      }
+      const recipe: Recipe = {
+        id: `${Date.now()}`,
+        url,
+        source: detectSource(url),
+        addedAt: Date.now(),
+        status: 'processing',
+      };
+      recipesRef.current = [recipe, ...recipesRef.current];
+      setRecipes(recipesRef.current);
+      setMessage({ text: 'Added. Making the recipe…', isError: false });
+      makeRecipe(recipe.id);
+      return true;
+    },
+    [makeRecipe],
+  );
 
   // Links shared to the app from TikTok, Instagram, etc.
   const handledShare = useRef(false);
@@ -58,86 +133,55 @@ export default function App() {
     }
     if (handledShare.current) return;
     handledShare.current = true;
-    const found = sharedPayloads.some((p) => addFromText(p.value));
+    const found = sharedPayloads.some((p) => extractUrl(p.value) && addFromText(p.value));
     if (!found) setMessage({ text: 'That share had no link in it.', isError: true });
     clearSharedPayloads();
   }, [sharedPayloads, loaded, addFromText, clearSharedPayloads]);
 
-  function addTyped() {
-    if (addFromText(input)) setInput('');
-    else setMessage({ text: 'Paste a full link starting with http(s)://', isError: true });
-  }
+  // Links saved before recipes existed: make their recipes once after loading.
+  const startedOld = useRef(false);
+  useEffect(() => {
+    if (!loaded || startedOld.current) return;
+    startedOld.current = true;
+    recipesRef.current.filter((r) => !r.status).forEach((r) => makeRecipe(r.id));
+  }, [loaded, makeRecipe]);
 
-  function confirmDelete(recipe: Recipe) {
-    Alert.alert('Remove this recipe?', recipe.url, [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Remove',
-        style: 'destructive',
-        onPress: () => setRecipes((prev) => prev.filter((r) => r.id !== recipe.id)),
-      },
-    ]);
-  }
+  // After a key is added, make the recipes that were waiting for one.
+  const retryWaitingForKey = useCallback(() => {
+    recipesRef.current.filter((r) => r.status === 'needs-key').forEach((r) => makeRecipe(r.id));
+  }, [makeRecipe]);
+
+  const open = screen.name === 'recipe' ? recipes.find((r) => r.id === screen.id) : undefined;
 
   return (
-    <SafeAreaView style={styles.container}>
-      <Text style={styles.title}>Recipe Reels</Text>
-      <View style={styles.row}>
-        <TextInput
-          style={styles.input}
-          placeholder="Paste a TikTok or Reel link"
-          value={input}
-          onChangeText={setInput}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          onSubmitEditing={addTyped}
+    <>
+      {screen.name === 'settings' ? (
+        <SettingsScreen onBack={() => setScreen({ name: 'list' })} onKeySaved={retryWaitingForKey} />
+      ) : open ? (
+        <RecipeScreen
+          recipe={open}
+          onBack={() => setScreen({ name: 'list' })}
+          onMakeRecipe={(caption) => makeRecipe(open.id, caption)}
+          onDelete={() => {
+            setRecipes((prev) => prev.filter((r) => r.id !== open.id));
+            setScreen({ name: 'list' });
+          }}
+          onSettings={() => setScreen({ name: 'settings' })}
         />
-        <Pressable style={styles.button} onPress={addTyped}>
-          <Text style={styles.buttonText}>Add</Text>
-        </Pressable>
-      </View>
-      {message && (
-        <Text style={[styles.message, message.isError && styles.error]}>{message.text}</Text>
+      ) : (
+        <ListScreen
+          recipes={recipes}
+          loaded={loaded}
+          message={message}
+          onAdd={addFromText}
+          onOpen={(id) => {
+            setMessage(null);
+            setScreen({ name: 'recipe', id });
+          }}
+          onSettings={() => setScreen({ name: 'settings' })}
+        />
       )}
-      <FlatList
-        data={recipes}
-        keyExtractor={(item) => item.id}
-        ListEmptyComponent={
-          loaded ? (
-            <Text style={styles.empty}>
-              No recipes yet. Share a video to Recipe Reels from TikTok or Instagram, or paste a link.
-            </Text>
-          ) : undefined
-        }
-        renderItem={({ item }) => (
-          <Pressable
-            style={styles.card}
-            onPress={() => Linking.openURL(item.url)}
-            onLongPress={() => confirmDelete(item)}
-          >
-            <Text style={styles.source}>{item.source}</Text>
-            <Text numberOfLines={1}>{item.url}</Text>
-          </Pressable>
-        )}
-      />
-      {recipes.length > 0 && <Text style={styles.hint}>Tap to open · hold to remove</Text>}
       <StatusBar style="auto" />
-    </SafeAreaView>
+    </>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#fff', padding: 16, paddingTop: 48 },
-  title: { fontSize: 28, fontWeight: '700', marginBottom: 16 },
-  row: { flexDirection: 'row', gap: 8 },
-  input: { flex: 1, borderWidth: 1, borderColor: '#ccc', borderRadius: 8, padding: 10 },
-  button: { backgroundColor: '#e4572e', borderRadius: 8, paddingHorizontal: 16, justifyContent: 'center' },
-  buttonText: { color: '#fff', fontWeight: '600' },
-  message: { color: '#2a7d2a', marginTop: 8 },
-  error: { color: '#c00' },
-  empty: { color: '#888', marginTop: 24, textAlign: 'center' },
-  card: { padding: 12, borderRadius: 8, backgroundColor: '#f5f5f5', marginTop: 12 },
-  source: { fontWeight: '600', marginBottom: 4 },
-  hint: { color: '#888', textAlign: 'center', marginTop: 8 },
-});
