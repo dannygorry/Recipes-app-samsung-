@@ -1,17 +1,18 @@
-import { useMemo, useState } from 'react';
+import * as Clipboard from 'expo-clipboard';
+import { useEffect, useMemo, useState } from 'react';
 import {
+  BackHandler,
   FlatList,
   ScrollView,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   StyleSheet,
   TextInput,
   View,
   useWindowDimensions,
 } from 'react-native';
+import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { extractUrl } from '../links';
 import { EMPTY_FILTER, matchRecipe, tagCounts, type ListFilter, type Match } from '../search';
 import type { Recipe } from '../storage';
 import { fonts, radius, useTheme } from '../theme';
@@ -316,6 +317,8 @@ function EmptyState({ onAdd }: { onAdd: () => void }) {
   );
 }
 
+// The "add a link" panel. Drawn over the screen rather than in a separate window, so it can sit
+// right above the keyboard instead of behind it.
 function AddSheet({
   visible,
   onClose,
@@ -328,43 +331,74 @@ function AddSheet({
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const [text, setText] = useState('');
+  const [clipboardLink, setClipboardLink] = useState<string | null>(null);
 
-  function submit() {
-    if (onAdd(text)) {
+  // Android's back button closes the panel first.
+  useEffect(() => {
+    if (!visible) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [visible, onClose]);
+
+  // Offer the copied link, if there is one.
+  useEffect(() => {
+    if (!visible) return;
+    Clipboard.getStringAsync()
+      .then((t) => setClipboardLink(extractUrl(t ?? '')))
+      .catch(() => setClipboardLink(null));
+  }, [visible]);
+
+  if (!visible) return null;
+
+  function submit(value = text) {
+    if (onAdd(value)) {
       setText('');
       onClose();
     }
   }
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
-        <View style={[styles.sheet, { backgroundColor: c.bg, paddingBottom: insets.bottom + 20 }]}>
-          <View style={[styles.grabber, { backgroundColor: c.border }]} />
-          <Display size={36}>Add a recipe</Display>
-          <Body muted style={{ marginTop: 4, marginBottom: 18 }}>
-            Paste a TikTok or Instagram Reel link.
-          </Body>
-          <View style={[styles.search, { backgroundColor: c.surface, borderColor: c.border, marginBottom: 16 }]}>
-            <Icon name="link" size={20} color={c.textMuted} />
-            <TextInput
-              autoFocus
-              style={[styles.searchInput, { color: c.text }]}
-              placeholder="https://www.tiktok.com/…"
-              placeholderTextColor={c.textFaint}
-              value={text}
-              onChangeText={setText}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-              onSubmitEditing={submit}
-            />
-          </View>
-          <Button title="Add to book" icon="arrow-forward" onPress={submit} disabled={!text.trim()} />
+    <KeyboardAvoidingView behavior="padding" style={StyleSheet.absoluteFill}>
+      <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close" />
+      <View style={[styles.sheet, { backgroundColor: c.bg, paddingBottom: Math.max(insets.bottom, 12) + 12 }]}>
+        <View style={[styles.grabber, { backgroundColor: c.border }]} />
+        <Display size={36}>Add a recipe</Display>
+        <Body muted style={{ marginTop: 4, marginBottom: 18 }}>
+          Paste a TikTok or Instagram Reel link.
+        </Body>
+        {clipboardLink && !text && (
+          <Button
+            title="Paste copied link"
+            icon="clipboard-outline"
+            variant="outline"
+            onPress={() => submit(clipboardLink)}
+            style={{ marginBottom: 12 }}
+          />
+        )}
+        <View style={[styles.search, { backgroundColor: c.surface, borderColor: c.border, marginBottom: 16 }]}>
+          <Icon name="link" size={20} color={c.textMuted} />
+          <TextInput
+            autoFocus={!clipboardLink}
+            style={[styles.searchInput, { color: c.text }]}
+            placeholder="https://www.tiktok.com/…"
+            placeholderTextColor={c.textFaint}
+            value={text}
+            onChangeText={setText}
+            autoCapitalize="none"
+            // Plain text keyboard with autofill off, so Android doesn't treat it as a login field.
+            autoComplete="off"
+            importantForAutofill="no"
+            textContentType="none"
+            returnKeyType="done"
+            onSubmitEditing={() => submit()}
+          />
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+        <Button title="Add to book" icon="arrow-forward" onPress={() => submit()} disabled={!text.trim()} />
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 

@@ -5,6 +5,7 @@ import {
 } from '@expo-google-fonts/barlow-condensed';
 import { Inter_400Regular, Inter_500Medium, Inter_600SemiBold, useFonts } from '@expo-google-fonts/inter';
 import { StatusBar } from 'expo-status-bar';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTheme } from './src/theme';
 import { useIncomingShare } from 'expo-sharing';
@@ -327,77 +328,79 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      {screen.name === 'instagram' ? (
-        <InstagramLoginScreen onDone={onInstagramDone} />
-      ) : screen.name === 'settings' ? (
-        <SettingsScreen
-          onBack={toList}
-          onKeySaved={retryWaitingForKey}
-          onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'settings' } })}
-        />
-      ) : screen.name === 'shopping' ? (
-        <ShoppingScreen
-          items={shopping}
-          onBack={toList}
-          onToggle={(id) =>
-            setShopping(shoppingRef.current.map((i) => (i.id === id ? { ...i, checked: !i.checked } : i)))
-          }
-          onRemove={(id) => setShopping(shoppingRef.current.filter((i) => i.id !== id))}
-          onAdd={(text) => setShopping(addOwnItem(shoppingRef.current, text))}
-          onClear={(onlyTicked) => setShopping(onlyTicked ? shoppingRef.current.filter((i) => !i.checked) : [])}
-          onOpenRecipe={(id) => {
-            if (recipesRef.current.some((r) => r.id === id)) setScreen({ name: 'recipe', id });
-          }}
-        />
-      ) : open ? (
-        <RecipeScreen
-          key={open.id}
-          recipe={open}
-          onAddToShopping={(lines) => {
-            const result = addFromRecipe(shoppingRef.current, { id: open.id, title: open.recipe?.title ?? 'Recipe' }, lines);
-            setShopping(result.items);
-            return result.added;
-          }}
-          onOpenShopping={() => setScreen({ name: 'shopping' })}
-          onFindSwaps={() => findSwaps(open.id)}
-          onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'recipe', id: open.id } })}
-          onBack={() => setScreen({ name: 'list' })}
-          onMakeRecipe={(caption) => makeRecipe(open.id, { caption })}
-          onRelisten={() => makeRecipe(open.id, { relisten: true })}
-          canListen={canListen()}
-          onDelete={() => {
-            deletePhoto(open.photoUri);
-            setRecipes((prev) => prev.filter((r) => r.id !== open.id));
-            setScreen({ name: 'list' });
-          }}
-          onSettings={() => setScreen({ name: 'settings' })}
-          allTags={tagCounts(recipes).map((t) => t.tag)}
-          onChangeTags={(tags) => updateRecipe(open.id, { tags: normalizeTags(tags), tagsEdited: true })}
-          onTagPress={(tag) => {
-            setFilter({ ...EMPTY_FILTER, tags: [tag] });
-            setScreen({ name: 'list' });
-          }}
-        />
-      ) : (
-        <ListScreen
-          recipes={recipes}
-          loaded={loaded}
-          message={message}
-          filter={filter}
-          onFilterChange={setFilter}
-          onAdd={addFromText}
-          onOpen={(id) => {
-            setMessage(null);
-            setScreen({ name: 'recipe', id });
-          }}
-          onSettings={() => setScreen({ name: 'settings' })}
-          shoppingCount={unticked}
-          onShopping={() => setScreen({ name: 'shopping' })}
-        />
-      )}
-      <InstagramBridge />
-      {/* The recipe page sets its own status bar, to match its photo header. */}
-      {!open && <StatusBar style={dark ? 'light' : 'dark'} />}
+      <KeyboardProvider>
+        {screen.name === 'instagram' ? (
+          <InstagramLoginScreen onDone={onInstagramDone} />
+        ) : screen.name === 'settings' ? (
+          <SettingsScreen
+            onBack={toList}
+            onKeySaved={retryWaitingForKey}
+            onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'settings' } })}
+          />
+        ) : screen.name === 'shopping' ? (
+          <ShoppingScreen
+            items={shopping}
+            onBack={toList}
+            onToggle={(id) =>
+              setShopping(shoppingRef.current.map((i) => (i.id === id ? { ...i, checked: !i.checked } : i)))
+            }
+            onRemove={(id) => setShopping(shoppingRef.current.filter((i) => i.id !== id))}
+            onAdd={(text) => setShopping(addOwnItem(shoppingRef.current, text))}
+            onClear={(onlyTicked) => setShopping(onlyTicked ? shoppingRef.current.filter((i) => !i.checked) : [])}
+            onOpenRecipe={(id) => {
+              if (recipesRef.current.some((r) => r.id === id)) setScreen({ name: 'recipe', id });
+            }}
+          />
+        ) : open ? (
+          <RecipeScreen
+            key={open.id}
+            recipe={open}
+            onAddToShopping={(lines) => {
+              const result = addFromRecipe(shoppingRef.current, { id: open.id, title: open.recipe?.title ?? 'Recipe' }, lines);
+              setShopping(result.items);
+              return result.added;
+            }}
+            onOpenShopping={() => setScreen({ name: 'shopping' })}
+            onFindSwaps={() => findSwaps(open.id)}
+            onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'recipe', id: open.id } })}
+            onBack={() => setScreen({ name: 'list' })}
+            onMakeRecipe={(caption) => makeRecipe(open.id, { caption })}
+            onRelisten={() => makeRecipe(open.id, { relisten: true })}
+            canListen={canListen()}
+            onDelete={() => {
+              deletePhoto(open.photoUri);
+              setRecipes((prev) => prev.filter((r) => r.id !== open.id));
+              setScreen({ name: 'list' });
+            }}
+            onSettings={() => setScreen({ name: 'settings' })}
+            allTags={tagCounts(recipes).map((t) => t.tag)}
+            onChangeTags={(tags) => updateRecipe(open.id, { tags: normalizeTags(tags), tagsEdited: true })}
+            onTagPress={(tag) => {
+              setFilter({ ...EMPTY_FILTER, tags: [tag] });
+              setScreen({ name: 'list' });
+            }}
+          />
+        ) : (
+          <ListScreen
+            recipes={recipes}
+            loaded={loaded}
+            message={message}
+            filter={filter}
+            onFilterChange={setFilter}
+            onAdd={addFromText}
+            onOpen={(id) => {
+              setMessage(null);
+              setScreen({ name: 'recipe', id });
+            }}
+            onSettings={() => setScreen({ name: 'settings' })}
+            shoppingCount={unticked}
+            onShopping={() => setScreen({ name: 'shopping' })}
+          />
+        )}
+        <InstagramBridge />
+        {/* The recipe page sets its own status bar, to match its photo header. */}
+        {!open && <StatusBar style={dark ? 'light' : 'dark'} />}
+      </KeyboardProvider>
     </SafeAreaProvider>
   );
 }

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Share, StyleSheet, TextInput, View } from 'react-native';
+import { Alert, Pressable, Share, StyleSheet, TextInput, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { groupShopping, shoppingText, type ShoppingItem } from '../shopping';
 import { fonts, radius, useTheme } from '../theme';
@@ -30,7 +31,8 @@ export function ShoppingScreen({ items, onBack, onToggle, onRemove, onAdd, onCle
   }
 
   return (
-    <ScrollView
+    <KeyboardAwareScrollView
+        bottomOffset={24}
       style={{ flex: 1, backgroundColor: c.bg }}
       contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 40, paddingHorizontal: 20 }}
       keyboardShouldPersistTaps="handled"
@@ -145,7 +147,7 @@ export function ShoppingScreen({ items, onBack, onToggle, onRemove, onAdd, onCle
           />
         </View>
       )}
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 }
 

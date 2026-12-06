@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { canUseInstagramLogin, disconnectInstagram, isInstagramConnected } from '../instagram';
 import { getApiKey, setApiKey } from '../settings';
@@ -46,7 +47,8 @@ export function SettingsScreen({ onBack, onKeySaved, onConnectInstagram }: Props
   }
 
   return (
-    <ScrollView
+    <KeyboardAwareScrollView
+        bottomOffset={24}
       style={{ flex: 1, backgroundColor: c.bg }}
       contentContainerStyle={{ paddingTop: insets.top + 12, paddingBottom: insets.bottom + 40, paddingHorizontal: 20 }}
       keyboardShouldPersistTaps="handled"
@@ -142,7 +144,7 @@ export function SettingsScreen({ onBack, onKeySaved, onConnectInstagram }: Props
           straight after. Gemini gets the caption, what was said and a few stills or photos from the post.
         </Body>
       </Card>
-    </ScrollView>
+    </KeyboardAwareScrollView>
   );
 }
 

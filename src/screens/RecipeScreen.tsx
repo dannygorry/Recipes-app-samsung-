@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { Alert, Linking, Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Swap } from '../ai';
 import { canUseInstagramLogin, isInstagramConnected } from '../instagram';
@@ -125,7 +126,8 @@ export function RecipeScreen({
 
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <ScrollView
+      <KeyboardAwareScrollView
+        bottomOffset={24}
         contentContainerStyle={{ paddingBottom: insets.bottom + 48 }}
         scrollEventThrottle={32}
         onScroll={(e) => setPastHero(e.nativeEvent.contentOffset.y > heroHeight - insets.top - 72)}
@@ -426,7 +428,7 @@ export function RecipeScreen({
             style={{ marginTop: 40 }}
           />
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       <StatusBar style={pastHero && !dark ? 'dark' : 'light'} />
       {/* Floating controls over the hero */}
