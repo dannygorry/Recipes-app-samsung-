@@ -13,11 +13,11 @@ A personal phone app that turns TikTok and Instagram Reels links into a recipe b
 
 - [x] Expo (React Native + TypeScript) starter
 - [x] Paste a link and keep a list of saved links
-- [ ] Save recipes on the phone so they survive restarts
+- [x] Appear in Android's Share menu so you can send links straight from TikTok / Instagram
+- [x] Save recipes on the phone so they survive restarts
 - [ ] Get the caption and thumbnail from a link
 - [ ] Turn the caption (and transcript) into a structured recipe with an LLM
 - [ ] Recipe detail screen, search and tags
-- [ ] Appear in the phone's Share menu so you can send links straight from TikTok / Instagram
 - [ ] Build for your own phone with EAS
 
 ## Run it
@@ -27,4 +27,14 @@ npm install
 npx expo start
 ```
 
-Scan the QR code with the Expo Go app on your phone.
+Scan the QR code with the Expo Go app to try the app quickly. Sharing *into* the app
+from TikTok or Instagram does **not** work in Expo Go, because it needs the app's own
+Android settings. For that, build an installable APK:
+
+```bash
+npx eas-cli@latest login           # free Expo account
+npx eas-cli@latest build -p android --profile preview
+```
+
+When the build finishes, open the link it gives you on your phone, download the APK and install it.
+After that, in TikTok tap **Share → More** (or in Instagram **Share → Share to…**) and pick **Recipe Reels**.
