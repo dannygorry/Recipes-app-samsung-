@@ -20,6 +20,8 @@ A personal phone app that turns TikTok and Instagram Reels links into a recipe b
 - [x] Recipe screen: ingredients, steps, notes, and a box to paste the recipe text when the caption is missing
 - [x] Listen to the video on the phone and use what's said, alongside the caption
 - [x] Search by ingredient and tags
+- [x] Shopping list from recipe ingredients
+- [x] Ingredient swaps
 - [ ] Build for your own phone with EAS
 
 ## Listening to the video
@@ -48,6 +50,18 @@ alone and the recipe screen says why. Listening only works in the installed app,
 - Claude gives each new recipe 3 to 6 tags, reusing tags already in your book. Tap the tag chips on the home screen to filter; picking several shows recipes that have all of them.
 - On a recipe, tap a tag to see everything with it, or tap Edit to add and remove tags. Your own edits are kept if the recipe is remade.
 - Recipes saved before tags existed get them when you tap Remake recipe, or you can add them yourself.
+
+## Shopping list
+
+- On a recipe, tick what you already have, then tap **Add to shopping list**. The rest go on the list, grouped by recipe. Adding the same recipe again doesn't duplicate lines.
+- Open the list with the cart button on the home screen; the badge shows what's left to buy. Tick items off as you shop, add your own, clear ticked items, or send the list to someone with the share button.
+- The list is kept on the phone.
+
+## Ingredient swaps
+
+- Claude suggests 1 to 3 swaps for ingredients you might not have (oils, butter, dairy, flours, sugars, herbs and so on), with a note on how the result changes, e.g. "3 tbsp olive oil: same result, a little lighter".
+- Tap the swap button next to an ingredient and pick one. The recipe shows it instead, and the shopping list gets the swap.
+- Recipes made before swaps existed have a **Find ingredient swaps** button.
 
 ## Claude API key
 

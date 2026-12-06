@@ -2,6 +2,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { Swap } from '../ai';
 import { normalizeTag } from '../search';
 import type { Recipe } from '../storage';
 import { fonts, radius, useTheme } from '../theme';
@@ -33,6 +34,9 @@ type Props = {
   allTags: string[];
   onChangeTags: (tags: string[]) => void;
   onTagPress: (tag: string) => void;
+  onAddToShopping: (lines: string[]) => number; // returns how many were added
+  onOpenShopping: () => void;
+  onFindSwaps: () => Promise<Swap[]>;
 };
 
 export function RecipeScreen({
@@ -46,6 +50,9 @@ export function RecipeScreen({
   allTags,
   onChangeTags,
   onTagPress,
+  onAddToShopping,
+  onOpenShopping,
+  onFindSwaps,
 }: Props) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -54,6 +61,40 @@ export function RecipeScreen({
   const [showTranscript, setShowTranscript] = useState(false);
   const [checked, setChecked] = useState<Set<number>>(new Set());
   const [pastHero, setPastHero] = useState(false);
+  const [openSwap, setOpenSwap] = useState<number | null>(null);
+  const [chosen, setChosen] = useState<Record<number, string>>({}); // ingredient index -> swap in use
+  const [findingSwaps, setFindingSwaps] = useState(false);
+  const [swapError, setSwapError] = useState<string | null>(null);
+  const [addedToList, setAddedToList] = useState<number | null>(null);
+
+  // Swaps point at ingredient positions, so forget them when the recipe is remade.
+  const ingredientsKey = recipe.recipe?.ingredients.join('\n');
+  useEffect(() => {
+    setChosen({});
+    setOpenSwap(null);
+    setAddedToList(null);
+  }, [ingredientsKey]);
+
+  function addToList() {
+    const lines = (recipe.recipe?.ingredients ?? [])
+      .map((line, i) => (checked.has(i) ? null : chosen[i] ?? line))
+      .filter((x): x is string => x !== null);
+    tap();
+    setAddedToList(onAddToShopping(lines));
+  }
+
+  async function findSwaps() {
+    setFindingSwaps(true);
+    setSwapError(null);
+    try {
+      const swaps = await onFindSwaps();
+      if (!swaps.length) setSwapError('No sensible swaps for this recipe.');
+    } catch (e) {
+      setSwapError(e instanceof Error ? e.message : "Couldn't find swaps.");
+    } finally {
+      setFindingSwaps(false);
+    }
+  }
   useEffect(() => setCaption(recipe.caption ?? ''), [recipe.caption]);
   useEffect(() => setChecked(new Set()), [recipe.id]);
 
@@ -148,36 +189,150 @@ export function RecipeScreen({
           {r && (
             <>
               <SectionHeader title="Ingredients" right={`${checked.size}/${r.ingredients.length}`} />
-              {r.ingredients.map((item, i) => {
+              {r.swaps === undefined && (
+                <Button
+                  title={findingSwaps ? 'Finding swaps…' : 'Find ingredient swaps'}
+                  icon="swap-horizontal"
+                  variant="outline"
+                  disabled={findingSwaps || busy}
+                  onPress={findSwaps}
+                  style={{ marginTop: 14 }}
+                />
+              )}
+              {swapError && <Body style={{ color: c.danger, fontSize: 14, marginTop: 8 }}>{swapError}</Body>}
+              {r.ingredients.map((original, i) => {
                 const done = checked.has(i);
+                const swap = r.swaps?.find((x) => x.ingredient === i);
+                const item = chosen[i] ?? original;
+                const open = openSwap === i;
                 return (
-                  <Pressable
-                    key={i}
-                    onPress={() => toggle(i)}
-                    style={[styles.ingredient, { borderBottomColor: c.border }]}
-                    accessibilityRole="checkbox"
-                    accessibilityState={{ checked: done }}
-                  >
-                    <View
-                      style={[
-                        styles.check,
-                        { borderColor: done ? c.inverse : c.textFaint, backgroundColor: done ? c.inverse : 'transparent' },
-                      ]}
-                    >
-                      {done && <Icon name="checkmark" size={16} color={c.onInverse} />}
+                  <View key={i} style={[styles.ingredientBlock, { borderBottomColor: c.border }]}>
+                    <View style={styles.ingredientRow}>
+                      <Pressable
+                        onPress={() => toggle(i)}
+                        style={styles.ingredient}
+                        accessibilityRole="checkbox"
+                        accessibilityState={{ checked: done }}
+                      >
+                        <View
+                          style={[
+                            styles.check,
+                            {
+                              borderColor: done ? c.inverse : c.textFaint,
+                              backgroundColor: done ? c.inverse : 'transparent',
+                            },
+                          ]}
+                        >
+                          {done && <Icon name="checkmark" size={16} color={c.onInverse} />}
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Body
+                            style={{
+                              color: done ? c.textFaint : c.text,
+                              textDecorationLine: done ? 'line-through' : 'none',
+                            }}
+                          >
+                            {item}
+                          </Body>
+                          {chosen[i] && (
+                            <Body muted style={{ fontSize: 13, marginTop: 2 }}>
+                              Instead of {original}
+                            </Body>
+                          )}
+                        </View>
+                      </Pressable>
+                      {swap && (
+                        <Pressable
+                          onPress={() => {
+                            tap();
+                            setOpenSwap(open ? null : i);
+                          }}
+                          hitSlop={8}
+                          style={[
+                            styles.swapButton,
+                            open || chosen[i]
+                              ? { backgroundColor: c.inverse, borderColor: c.inverse }
+                              : { borderColor: c.border },
+                          ]}
+                          accessibilityLabel={`Swaps for ${original}`}
+                        >
+                          <Icon name="swap-horizontal" size={18} color={open || chosen[i] ? c.onInverse : c.text} />
+                        </Pressable>
+                      )}
                     </View>
-                    <Body
-                      style={{
-                        flex: 1,
-                        color: done ? c.textFaint : c.text,
-                        textDecorationLine: done ? 'line-through' : 'none',
-                      }}
-                    >
-                      {item}
-                    </Body>
-                  </Pressable>
+                    {open && swap && (
+                      <View style={[styles.swapList, { backgroundColor: c.surface, borderColor: c.border }]}>
+                        {[{ name: original, note: 'As in the video' }, ...swap.alternatives].map((alt, k) => {
+                          const selected = k === 0 ? !chosen[i] : chosen[i] === alt.name;
+                          return (
+                            <Pressable
+                              key={k}
+                              onPress={() => {
+                                tap();
+                                setChosen((prev) => {
+                                  const next = { ...prev };
+                                  if (k === 0) delete next[i];
+                                  else next[i] = alt.name;
+                                  return next;
+                                });
+                                setOpenSwap(null);
+                              }}
+                              style={[styles.swapOption, k > 0 && { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth }]}
+                            >
+                              <Icon
+                                name={selected ? 'radio-button-on' : 'radio-button-off'}
+                                size={20}
+                                color={selected ? c.text : c.textFaint}
+                              />
+                              <View style={{ flex: 1 }}>
+                                <Body style={{ fontFamily: fonts.bodyMedium }}>{alt.name}</Body>
+                                <Body muted style={{ fontSize: 13, lineHeight: 18, marginTop: 2 }}>
+                                  {alt.note}
+                                </Body>
+                              </View>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    )}
+                  </View>
                 );
               })}
+              {(r.swaps?.length ?? 0) > 0 && (
+                <Body muted style={{ fontSize: 13, marginTop: 10 }}>
+                  Tap the swap button next to an ingredient to use something else.
+                </Body>
+              )}
+
+              {addedToList === null ? (
+                <>
+                  <Button
+                    title="Add to shopping list"
+                    icon="cart-outline"
+                    onPress={addToList}
+                    disabled={checked.size === r.ingredients.length}
+                    style={{ marginTop: 20 }}
+                  />
+                  <Body muted style={{ fontSize: 13, marginTop: 8, textAlign: 'center' }}>
+                    Tick what you already have and it's left off.
+                  </Body>
+                </>
+              ) : (
+                <>
+                  <Body muted style={{ fontSize: 14, marginTop: 20, textAlign: 'center' }}>
+                    {addedToList === 0
+                      ? 'These are already on your shopping list.'
+                      : `Added ${addedToList} to your shopping list.`}
+                  </Body>
+                  <Button
+                    title="View shopping list"
+                    icon="cart-outline"
+                    variant="outline"
+                    onPress={onOpenShopping}
+                    style={{ marginTop: 10 }}
+                  />
+                </>
+              )}
 
               <SectionHeader title="Method" right={`${r.steps.length} steps`} />
               {r.steps.map((step, i) => (
@@ -459,13 +614,19 @@ const styles = StyleSheet.create({
   divider: { width: StyleSheet.hairlineWidth, marginVertical: 4 },
   statusCard: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 20 },
   note: { flexDirection: 'row', gap: 12, borderRadius: radius.input, padding: 14, marginTop: 20 },
-  ingredient: {
-    flexDirection: 'row',
+  ingredientBlock: { borderBottomWidth: StyleSheet.hairlineWidth },
+  ingredientRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  ingredient: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14 },
+  swapButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1.5,
     alignItems: 'center',
-    gap: 14,
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    justifyContent: 'center',
   },
+  swapList: { borderRadius: radius.input, borderWidth: StyleSheet.hairlineWidth, marginBottom: 14 },
+  swapOption: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14 },
   check: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   step: { flexDirection: 'row', gap: 8, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth },
   captionInput: {

@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { ExtractedRecipe } from './ai';
+import type { ExtractedRecipe, Swap } from './ai';
 import type { Source } from './links';
 
 export type RecipeStatus = 'processing' | 'ready' | 'needs-caption' | 'needs-key' | 'error';
@@ -20,7 +20,9 @@ export type Recipe = {
   tags?: string[]; // lowercase, e.g. "dinner", "italian", "chicken"
   tagsEdited?: boolean; // the user changed the tags, so remaking the recipe keeps them
   photoUri?: string; // still of the finished dish picked from the video, saved on the phone
-  recipe?: Omit<ExtractedRecipe, 'isRecipe' | 'photoFrame' | 'tags'>;
+  recipe?: Omit<ExtractedRecipe, 'isRecipe' | 'photoFrame' | 'tags' | 'swaps'> & {
+    swaps?: Swap[]; // missing on recipes made before swaps existed
+  };
 };
 
 const KEY = 'recipes:v1';

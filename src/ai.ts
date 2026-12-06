@@ -2,6 +2,23 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import * as z from 'zod/v4';
 
+const SwapSchema = z.object({
+  ingredient: z.number().int().describe('Index of the ingredient in the ingredients list, counting from 0.'),
+  alternatives: z
+    .array(
+      z.object({
+        name: z.string().describe('The replacement with its amount, e.g. "2 tbsp rapeseed oil".'),
+        note: z.string().describe('A few words on how the result changes, e.g. "same result, milder taste".'),
+      }),
+    )
+    .describe('1 to 3 alternatives, best first.'),
+});
+
+const SWAPS_DESCRIPTION =
+  'Alternatives for ingredients a cook might not have or might want to replace (oils, fats, dairy, flours, sugars, ' +
+  'acids, herbs, spices, proteins, sauces). Skip ingredients with no sensible swap, like water or salt, and the ' +
+  'main ingredient when swapping it would make a different dish.';
+
 const RecipeSchema = z.object({
   isRecipe: z.boolean().describe('False if the post is not about a dish or drink.'),
   title: z.string(),
@@ -10,6 +27,7 @@ const RecipeSchema = z.object({
   ingredients: z.array(z.string()).describe('One per line, with the amount first, e.g. "2 tbsp olive oil".'),
   steps: z.array(z.string()),
   notes: z.string().nullable().describe('Tips or substitutions from the post. Null if none.'),
+  swaps: z.array(SwapSchema).describe(SWAPS_DESCRIPTION),
   tags: z
     .array(z.string())
     .describe('3 to 6 short lowercase tags for finding the recipe later: meal type, cuisine, main ingredient, diet, method.'),
@@ -26,6 +44,11 @@ const RecipeSchema = z.object({
 });
 
 export type ExtractedRecipe = z.infer<typeof RecipeSchema>;
+export type Swap = z.infer<typeof SwapSchema>;
+
+const SWAP_GUIDE = `For swaps, suggest ingredients that give the same or a very close result in this dish, scaled to
+the same amount: for frying, oils with a similar smoke point; for baking, swaps that keep the texture. Say honestly
+in the note when the result changes (taste, texture, cooking time). Prefer ingredients found in an ordinary supermarket.`;
 
 const SYSTEM = `You turn a cooking video post (TikTok or Instagram Reel) into a clean recipe card.
 You get the post's caption and, when available, an automatic transcript of what is said in the video.
@@ -41,7 +64,8 @@ For tags, use one or two words each, like "dinner", "breakfast", "dessert", "ita
 Ignore hashtags, promotions and calls to follow or like.
 Keep the creator's amounts and steps when they are given. When the caption leaves things out, fill them in
 with sensible, standard amounts and steps for that dish, and set filledGaps to true so the cook knows to check.
-Write steps as short, clear instructions. Use the units the creator used.`;
+Write steps as short, clear instructions. Use the units the creator used.
+${SWAP_GUIDE}`;
 
 export class RecipeError extends Error {}
 
@@ -90,19 +114,7 @@ export async function extractRecipe(
       ],
     });
   } catch (error) {
-    if (error instanceof Anthropic.AuthenticationError) {
-      throw new RecipeError('Your Anthropic API key was not accepted. Check it in Settings.');
-    }
-    if (error instanceof Anthropic.RateLimitError) {
-      throw new RecipeError('Too many requests right now. Try again in a minute.');
-    }
-    if (error instanceof Anthropic.APIConnectionError) {
-      throw new RecipeError('Could not reach Claude. Check your internet connection.');
-    }
-    if (error instanceof Anthropic.APIError) {
-      throw new RecipeError(`Claude returned an error (${error.status ?? 'unknown'}): ${error.message}`);
-    }
-    throw error;
+    throw friendlyError(error);
   }
   if (response.stop_reason === 'refusal') {
     throw new RecipeError('Claude declined to process this post.');
@@ -113,5 +125,73 @@ export async function extractRecipe(
   if (!response.parsed_output.isRecipe) {
     throw new RecipeError("This post doesn't look like a recipe.");
   }
-  return response.parsed_output;
+  const out = response.parsed_output;
+  return { ...out, swaps: cleanSwaps(out.swaps, out.ingredients.length) };
+}
+
+function friendlyError(error: unknown): unknown {
+  if (error instanceof Anthropic.AuthenticationError) {
+    return new RecipeError('Your Anthropic API key was not accepted. Check it in Settings.');
+  }
+  if (error instanceof Anthropic.RateLimitError) {
+    return new RecipeError('Too many requests right now. Try again in a minute.');
+  }
+  if (error instanceof Anthropic.APIConnectionError) {
+    return new RecipeError('Could not reach Claude. Check your internet connection.');
+  }
+  if (error instanceof Anthropic.APIError) {
+    return new RecipeError(`Claude returned an error (${error.status ?? 'unknown'}): ${error.message}`);
+  }
+  return error;
+}
+
+const SwapsOnly = z.object({ swaps: z.array(SwapSchema).describe(SWAPS_DESCRIPTION) });
+
+// Swaps for a recipe made before swaps existed.
+export async function suggestSwaps(
+  apiKey: string,
+  recipe: { title: string; ingredients: string[]; steps: string[] },
+): Promise<Swap[]> {
+  const client = new Anthropic({ apiKey });
+  let response;
+  try {
+    response = await client.beta.messages.parse({
+      model: 'claude-opus-5-5',
+      max_tokens: 8000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort: 'low', format: betaZodOutputFormat(SwapsOnly) },
+      system: `You help a home cook swap ingredients in a recipe.\n${SWAP_GUIDE}`,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            `Recipe: ${recipe.title}`,
+            `Ingredients (numbered from 0):\n${recipe.ingredients.map((x, i) => `${i}. ${x}`).join('\n')}`,
+            `Method:\n${recipe.steps.join('\n')}`,
+          ].join('\n\n'),
+        },
+      ],
+    });
+  } catch (error) {
+    throw friendlyError(error);
+  }
+  if (response.stop_reason === 'refusal' || !response.parsed_output) {
+    throw new RecipeError("Couldn't find swaps. Try again.");
+  }
+  return cleanSwaps(response.parsed_output.swaps, recipe.ingredients.length);
+}
+
+// Drops swaps that point at an ingredient that doesn't exist, and merges repeats.
+export function cleanSwaps(swaps: Swap[], ingredientCount: number): Swap[] {
+  const byIndex = new Map<number, Swap>();
+  for (const s of swaps) {
+    if (s.ingredient < 0 || s.ingredient >= ingredientCount || !s.alternatives.length) continue;
+    const prev = byIndex.get(s.ingredient);
+    byIndex.set(s.ingredient, {
+      ingredient: s.ingredient,
+      alternatives: [...(prev?.alternatives ?? []), ...s.alternatives].slice(0, 3),
+    });
+  }
+  return [...byIndex.values()].sort((a, b) => a.ingredient - b.ingredient);
 }

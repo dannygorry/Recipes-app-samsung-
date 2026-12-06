@@ -26,6 +26,8 @@ type Props = {
   onSettings: () => void;
   filter: ListFilter;
   onFilterChange: (filter: ListFilter) => void;
+  shoppingCount: number; // unticked items
+  onShopping: () => void;
 };
 
 export function statusLabel(r: Recipe): string | null {
@@ -45,7 +47,18 @@ export function statusLabel(r: Recipe): string | null {
 
 const SOURCES = ['TikTok', 'Instagram'] as const;
 
-export function ListScreen({ recipes, loaded, message, onAdd, onOpen, onSettings, filter, onFilterChange }: Props) {
+export function ListScreen({
+  recipes,
+  loaded,
+  message,
+  onAdd,
+  onOpen,
+  onSettings,
+  filter,
+  onFilterChange,
+  shoppingCount,
+  onShopping,
+}: Props) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
@@ -79,7 +92,19 @@ export function ListScreen({ recipes, loaded, message, onAdd, onOpen, onSettings
     <View style={{ paddingTop: insets.top + 12 }}>
       <View style={styles.topRow}>
         <Label muted>Recipe Reels</Label>
-        <IconButton name="settings-outline" label="Settings" onPress={onSettings} />
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <View>
+            <IconButton name="cart-outline" label={`Shopping list, ${shoppingCount} items`} onPress={onShopping} />
+            {shoppingCount > 0 && (
+              <View pointerEvents="none" style={[styles.cartBadge, { backgroundColor: c.inverse, borderColor: c.bg }]}>
+                <Label style={{ color: c.onInverse, fontSize: 11, letterSpacing: 0 }}>
+                  {shoppingCount > 99 ? '99+' : shoppingCount}
+                </Label>
+              </View>
+            )}
+          </View>
+          <IconButton name="settings-outline" label="Settings" onPress={onSettings} />
+        </View>
       </View>
       <View style={styles.titleRow}>
         <Display size={64}>Recipes</Display>
@@ -358,6 +383,18 @@ const styles = StyleSheet.create({
   searchInput: { flex: 1, fontFamily: fonts.body, fontSize: 16, height: '100%' },
   chipScroll: { marginHorizontal: -20, marginTop: 14, marginBottom: 20 },
   chips: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20 },
+  cartBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   chipDivider: { width: 1.5, height: 24, marginHorizontal: 4 },
   cardImage: { borderRadius: radius.card },
   badge: {

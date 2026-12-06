@@ -10,7 +10,7 @@ import { useTheme } from './src/theme';
 import { useIncomingShare } from 'expo-sharing';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, View } from 'react-native';
-import { extractRecipe, RecipeError } from './src/ai';
+import { extractRecipe, RecipeError, suggestSwaps } from './src/ai';
 import { fetchPostInfo } from './src/fetchPost';
 import {
   canListen,
@@ -26,11 +26,13 @@ import { detectSource, extractUrl } from './src/links';
 import { ListScreen } from './src/screens/ListScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import { ShoppingScreen } from './src/screens/ShoppingScreen';
 import { getApiKey } from './src/settings';
 import { EMPTY_FILTER, normalizeTags, tagCounts, type ListFilter } from './src/search';
+import { addFromRecipe, addOwnItem, loadShopping, saveShopping, type ShoppingItem } from './src/shopping';
 import { loadRecipes, saveRecipes, type Recipe } from './src/storage';
 
-type Screen = { name: 'list' } | { name: 'recipe'; id: string } | { name: 'settings' };
+type Screen = { name: 'list' } | { name: 'recipe'; id: string } | { name: 'settings' } | { name: 'shopping' };
 
 export default function App() {
   const [fontsLoaded] = useFonts({
@@ -50,10 +52,21 @@ export default function App() {
   const { sharedPayloads, clearSharedPayloads } = useIncomingShare();
   const recipesRef = useRef<Recipe[]>([]);
   recipesRef.current = recipes;
+  const [shopping, setShoppingState] = useState<ShoppingItem[]>([]);
+  const shoppingRef = useRef<ShoppingItem[]>([]);
+  const setShopping = useCallback((next: ShoppingItem[]) => {
+    shoppingRef.current = next;
+    setShoppingState(next);
+    saveShopping(next).catch(() => setMessage({ text: 'Could not save the shopping list.', isError: true }));
+  }, []);
 
   // Load saved recipes once, then save every change.
   useEffect(() => {
     deleteLeftoverMedia(); // runs before any listening starts
+    loadShopping().then((items) => {
+      shoppingRef.current = items;
+      setShoppingState(items);
+    });
     loadRecipes()
       .then(setRecipes)
       .finally(() => setLoaded(true));
@@ -256,15 +269,61 @@ export default function App() {
 
   const open = screen.name === 'recipe' ? recipes.find((r) => r.id === screen.id) : undefined;
 
+  // Asks Claude for swaps for a recipe made before swaps existed, and keeps them.
+  const findSwaps = useCallback(
+    async (id: string) => {
+      const r = recipesRef.current.find((x) => x.id === id)?.recipe;
+      if (!r) return [];
+      const apiKey = await getApiKey();
+      if (!apiKey) throw new RecipeError('Add your Claude API key in Settings first.');
+      const swaps = await suggestSwaps(apiKey, r);
+      setRecipes((prev) =>
+        prev.map((x) =>
+          // Only if the recipe wasn't remade in the meantime.
+          x.id === id && x.recipe && x.recipe.ingredients.join('\n') === r.ingredients.join('\n')
+            ? { ...x, recipe: { ...x.recipe, swaps } }
+            : x,
+        ),
+      );
+      return swaps;
+    },
+    [],
+  );
+
+  const toList = () => setScreen({ name: 'list' });
+  const unticked = shopping.filter((i) => !i.checked).length;
+
   if (!fontsLoaded) return <View style={{ flex: 1, backgroundColor: c.bg }} />;
 
   return (
     <SafeAreaProvider>
       {screen.name === 'settings' ? (
-        <SettingsScreen onBack={() => setScreen({ name: 'list' })} onKeySaved={retryWaitingForKey} />
+        <SettingsScreen onBack={toList} onKeySaved={retryWaitingForKey} />
+      ) : screen.name === 'shopping' ? (
+        <ShoppingScreen
+          items={shopping}
+          onBack={toList}
+          onToggle={(id) =>
+            setShopping(shoppingRef.current.map((i) => (i.id === id ? { ...i, checked: !i.checked } : i)))
+          }
+          onRemove={(id) => setShopping(shoppingRef.current.filter((i) => i.id !== id))}
+          onAdd={(text) => setShopping(addOwnItem(shoppingRef.current, text))}
+          onClear={(onlyTicked) => setShopping(onlyTicked ? shoppingRef.current.filter((i) => !i.checked) : [])}
+          onOpenRecipe={(id) => {
+            if (recipesRef.current.some((r) => r.id === id)) setScreen({ name: 'recipe', id });
+          }}
+        />
       ) : open ? (
         <RecipeScreen
+          key={open.id}
           recipe={open}
+          onAddToShopping={(lines) => {
+            const result = addFromRecipe(shoppingRef.current, { id: open.id, title: open.recipe?.title ?? 'Recipe' }, lines);
+            setShopping(result.items);
+            return result.added;
+          }}
+          onOpenShopping={() => setScreen({ name: 'shopping' })}
+          onFindSwaps={() => findSwaps(open.id)}
           onBack={() => setScreen({ name: 'list' })}
           onMakeRecipe={(caption) => makeRecipe(open.id, { caption })}
           onRelisten={() => makeRecipe(open.id, { relisten: true })}
@@ -295,6 +354,8 @@ export default function App() {
             setScreen({ name: 'recipe', id });
           }}
           onSettings={() => setScreen({ name: 'settings' })}
+          shoppingCount={unticked}
+          onShopping={() => setScreen({ name: 'shopping' })}
         />
       )}
       {/* The recipe page sets its own status bar, to match its photo header. */}
