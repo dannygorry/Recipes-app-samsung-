@@ -204,12 +204,12 @@ export function Spinner({ color }: { color?: string }) {
   return <ActivityIndicator color={color ?? c.text} />;
 }
 
-export function SectionHeader({ title, right }: { title: string; right?: string }) {
+export function SectionHeader({ title, right }: { title: string; right?: ReactNode }) {
   const { c } = useTheme();
   return (
     <View style={[styles.sectionHeader, { borderBottomColor: c.text }]}>
       <Display size={28}>{title}</Display>
-      {right && <Label muted>{right}</Label>}
+      {typeof right === 'string' ? <Label muted>{right}</Label> : right}
     </View>
   );
 }

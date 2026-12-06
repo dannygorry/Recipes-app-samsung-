@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   FlatList,
+  ScrollView,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -11,6 +12,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { EMPTY_FILTER, matchRecipe, tagCounts, type ListFilter, type Match } from '../search';
 import type { Recipe } from '../storage';
 import { fonts, radius, useTheme } from '../theme';
 import { Body, Button, Chip, Display, Icon, IconButton, Label, Shade, Spinner, tap, textOnImage, Thumb } from '../ui';
@@ -22,6 +24,8 @@ type Props = {
   onAdd: (text: string) => boolean;
   onOpen: (id: string) => void;
   onSettings: () => void;
+  filter: ListFilter;
+  onFilterChange: (filter: ListFilter) => void;
 };
 
 export function statusLabel(r: Recipe): string | null {
@@ -39,26 +43,34 @@ export function statusLabel(r: Recipe): string | null {
   }
 }
 
-const FILTERS = ['All', 'TikTok', 'Instagram'] as const;
-type Filter = (typeof FILTERS)[number];
+const SOURCES = ['TikTok', 'Instagram'] as const;
 
-export function ListScreen({ recipes, loaded, message, onAdd, onOpen, onSettings }: Props) {
+export function ListScreen({ recipes, loaded, message, onAdd, onOpen, onSettings, filter, onFilterChange }: Props) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<Filter>('All');
   const [adding, setAdding] = useState(false);
+  const { query } = filter;
+  const setQuery = (q: string) => onFilterChange({ ...filter, query: q });
+  const filtering = query.trim() !== '' || filter.source !== null || filter.tags.length > 0;
 
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return recipes.filter((r) => {
-      if (filter !== 'All' && r.source !== filter) return false;
-      if (!q) return true;
-      const haystack = [r.recipe?.title, r.author, ...(r.recipe?.ingredients ?? [])].join(' ').toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [recipes, query, filter]);
+  const shown = useMemo(
+    () =>
+      recipes
+        .map((recipe) => ({ recipe, match: matchRecipe(recipe, filter) }))
+        .filter((x): x is { recipe: Recipe; match: Match } => x.match !== null),
+    [recipes, filter],
+  );
+  // Selected tags first so they're always in view, then the rest, most used first.
+  const tags = useMemo(() => {
+    const rest = tagCounts(recipes).map((t) => t.tag).filter((t) => !filter.tags.includes(t));
+    return [...filter.tags, ...rest];
+  }, [recipes, filter.tags]);
+
+  function toggleTag(tag: string) {
+    const selected = filter.tags.includes(tag);
+    onFilterChange({ ...filter, tags: selected ? filter.tags.filter((t) => t !== tag) : [...filter.tags, tag] });
+  }
 
   const gap = 12;
   const cardWidth = (width - 20 * 2 - gap) / 2;
@@ -80,7 +92,7 @@ export function ListScreen({ recipes, loaded, message, onAdd, onOpen, onSettings
         <Icon name="search" size={20} color={c.textMuted} />
         <TextInput
           style={[styles.searchInput, { color: c.text }]}
-          placeholder="Search recipes or ingredients"
+          placeholder="Dish or ingredients: egg, rice"
           placeholderTextColor={c.textFaint}
           value={query}
           onChangeText={setQuery}
@@ -93,11 +105,32 @@ export function ListScreen({ recipes, loaded, message, onAdd, onOpen, onSettings
         )}
       </View>
 
-      <View style={styles.chips}>
-        {FILTERS.map((f) => (
-          <Chip key={f} title={f} selected={filter === f} onPress={() => setFilter(f)} />
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.chipScroll}
+        contentContainerStyle={styles.chips}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Chip title="All" selected={!filtering} onPress={() => onFilterChange(EMPTY_FILTER)} />
+        {SOURCES.map((s) => (
+          <Chip
+            key={s}
+            title={s}
+            selected={filter.source === s}
+            onPress={() => onFilterChange({ ...filter, source: filter.source === s ? null : s })}
+          />
         ))}
-      </View>
+        {tags.length > 0 && <View style={[styles.chipDivider, { backgroundColor: c.border }]} />}
+        {tags.map((t) => (
+          <Chip key={t} title={`#${t}`} selected={filter.tags.includes(t)} onPress={() => toggleTag(t)} />
+        ))}
+      </ScrollView>
+      {filtering && recipes.length > 0 && (
+        <Label muted style={{ marginBottom: 14 }}>
+          {shown.length} {shown.length === 1 ? 'recipe' : 'recipes'}
+        </Label>
+      )}
     </View>
   );
 
@@ -105,7 +138,8 @@ export function ListScreen({ recipes, loaded, message, onAdd, onOpen, onSettings
     <View style={{ flex: 1, backgroundColor: c.bg }}>
       <FlatList
         data={shown}
-        keyExtractor={(item) => item.id}
+        keyExtractor={(item) => item.recipe.id}
+        keyboardShouldPersistTaps="handled"
         numColumns={2}
         columnWrapperStyle={{ gap }}
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 120, gap }}
@@ -121,7 +155,14 @@ export function ListScreen({ recipes, loaded, message, onAdd, onOpen, onSettings
             )
           ) : undefined
         }
-        renderItem={({ item }) => <RecipeCard recipe={item} width={cardWidth} onPress={() => onOpen(item.id)} />}
+        renderItem={({ item }) => (
+          <RecipeCard
+            recipe={item.recipe}
+            hits={query.trim() ? item.match.ingredientHits : []}
+            width={cardWidth}
+            onPress={() => onOpen(item.recipe.id)}
+          />
+        )}
       />
 
       {message && (
@@ -164,7 +205,17 @@ export function ListScreen({ recipes, loaded, message, onAdd, onOpen, onSettings
   );
 }
 
-function RecipeCard({ recipe, width, onPress }: { recipe: Recipe; width: number; onPress: () => void }) {
+function RecipeCard({
+  recipe,
+  hits,
+  width,
+  onPress,
+}: {
+  recipe: Recipe;
+  hits: string[];
+  width: number;
+  onPress: () => void;
+}) {
   const { c } = useTheme();
   const status = statusLabel(recipe);
   const busy = recipe.status === 'processing';
@@ -191,7 +242,18 @@ function RecipeCard({ recipe, width, onPress }: { recipe: Recipe; width: number;
         <Display size={24} style={textOnImage} numberOfLines={3}>
           {title}
         </Display>
-        {status ? (
+        {hits.length > 0 ? (
+          <View style={{ marginTop: 6, gap: 2 }}>
+            {hits.slice(0, 3).map((h) => (
+              <View key={h} style={styles.statusRow}>
+                <Icon name="checkmark-circle" size={14} color="#fff" />
+                <Label style={[textOnImage, { fontSize: 12, flexShrink: 1 }]} numberOfLines={1}>
+                  {h}
+                </Label>
+              </View>
+            ))}
+          </View>
+        ) : status ? (
           <View style={styles.statusRow}>
             <View style={[styles.dot, { backgroundColor: recipe.status === 'error' ? c.danger : '#fff' }]} />
             <Label style={[textOnImage, { fontSize: 12, flexShrink: 1 }]} numberOfLines={2}>
@@ -294,7 +356,9 @@ const styles = StyleSheet.create({
     height: 52,
   },
   searchInput: { flex: 1, fontFamily: fonts.body, fontSize: 16, height: '100%' },
-  chips: { flexDirection: 'row', gap: 8, marginTop: 14, marginBottom: 20 },
+  chipScroll: { marginHorizontal: -20, marginTop: 14, marginBottom: 20 },
+  chips: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 20 },
+  chipDivider: { width: 1.5, height: 24, marginHorizontal: 4 },
   cardImage: { borderRadius: radius.card },
   badge: {
     position: 'absolute',

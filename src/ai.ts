@@ -10,6 +10,9 @@ const RecipeSchema = z.object({
   ingredients: z.array(z.string()).describe('One per line, with the amount first, e.g. "2 tbsp olive oil".'),
   steps: z.array(z.string()),
   notes: z.string().nullable().describe('Tips or substitutions from the post. Null if none.'),
+  tags: z
+    .array(z.string())
+    .describe('3 to 6 short lowercase tags for finding the recipe later: meal type, cuisine, main ingredient, diet, method.'),
   photoFrame: z
     .number()
     .int()
@@ -33,6 +36,8 @@ When the caption and transcript disagree, prefer the caption for amounts and the
 You may also get numbered stills from the video. Use them to check ingredients and steps, and pick the still
 that best shows the finished dish (cooked, plated or served) for the recipe's photo. Don't pick a still of raw
 ingredients, a half-cooked pan, someone talking, or one that is mostly text or blurry; return null instead.
+For tags, use one or two words each, like "dinner", "breakfast", "dessert", "italian", "chicken", "vegetarian",
+"air fryer", "one pot" or "quick". Reuse the cook's existing tags when they fit, so their book stays consistent.
 Ignore hashtags, promotions and calls to follow or like.
 Keep the creator's amounts and steps when they are given. When the caption leaves things out, fill them in
 with sensible, standard amounts and steps for that dish, and set filledGaps to true so the cook knows to check.
@@ -48,6 +53,7 @@ export async function extractRecipe(
     transcript: string | null;
     author: string | null;
     frames?: { base64: string; timeMs: number }[];
+    existingTags?: string[];
   },
 ): Promise<ExtractedRecipe> {
   const client = new Anthropic({ apiKey });
@@ -76,6 +82,7 @@ export async function extractRecipe(
                 `<caption>\n${post.caption ?? '(none)'}\n</caption>`,
                 `<transcript>\n${post.transcript ?? '(not available)'}\n</transcript>`,
                 post.frames?.length ? `Stills: ${post.frames.length}, numbered from 0.` : 'No stills.',
+                `Tags already in the cook's book: ${post.existingTags?.length ? post.existingTags.join(', ') : '(none yet)'}`,
               ].join('\n\n'),
             },
           ],

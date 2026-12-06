@@ -27,6 +27,7 @@ import { ListScreen } from './src/screens/ListScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { getApiKey } from './src/settings';
+import { EMPTY_FILTER, normalizeTags, tagCounts, type ListFilter } from './src/search';
 import { loadRecipes, saveRecipes, type Recipe } from './src/storage';
 
 type Screen = { name: 'list' } | { name: 'recipe'; id: string } | { name: 'settings' };
@@ -44,6 +45,7 @@ export default function App() {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
+  const [filter, setFilter] = useState<ListFilter>(EMPTY_FILTER); // kept while viewing a recipe
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
   const { sharedPayloads, clearSharedPayloads } = useIncomingShare();
   const recipesRef = useRef<Recipe[]>([]);
@@ -106,13 +108,22 @@ export default function App() {
         const stills = await Promise.all(
           frames.map(async (f) => ({ base64: await f.file.base64(), timeMs: f.timeMs })),
         ).catch(() => []);
-        const { isRecipe: _ignored, photoFrame, ...recipe } = await extractRecipe(apiKey, {
+        const existingTags = tagCounts(recipesRef.current).map((t) => t.tag);
+        const {
+          isRecipe: _ignored,
+          photoFrame,
+          tags: suggestedTags,
+          ...recipe
+        } = await extractRecipe(apiKey, {
           url: current.url,
           caption: text ?? null,
           transcript: transcript || null,
           author: author ?? null,
           frames: stills,
+          existingTags,
         });
+        const latest = recipesRef.current.find((r) => r.id === id);
+        const tags = latest?.tagsEdited ? latest.tags : normalizeTags(suggestedTags).slice(0, 6);
         let photoUri = recipesRef.current.find((r) => r.id === id)?.photoUri;
         const chosen = photoFrame != null && stills.length === frames.length ? frames[photoFrame] : undefined;
         if (chosen) {
@@ -124,7 +135,7 @@ export default function App() {
             // Keep the previous picture.
           }
         }
-        updateRecipe(id, { status: 'ready', recipe, photoUri, progress: undefined });
+        updateRecipe(id, { status: 'ready', recipe, tags, photoUri, progress: undefined });
       } catch (e) {
         const msg = e instanceof RecipeError ? e.message : 'Something went wrong making this recipe.';
         updateRecipe(id, { status: 'error', error: msg, progress: undefined });
@@ -264,12 +275,20 @@ export default function App() {
             setScreen({ name: 'list' });
           }}
           onSettings={() => setScreen({ name: 'settings' })}
+          allTags={tagCounts(recipes).map((t) => t.tag)}
+          onChangeTags={(tags) => updateRecipe(open.id, { tags: normalizeTags(tags), tagsEdited: true })}
+          onTagPress={(tag) => {
+            setFilter({ ...EMPTY_FILTER, tags: [tag] });
+            setScreen({ name: 'list' });
+          }}
         />
       ) : (
         <ListScreen
           recipes={recipes}
           loaded={loaded}
           message={message}
+          filter={filter}
+          onFilterChange={setFilter}
           onAdd={addFromText}
           onOpen={(id) => {
             setMessage(null);

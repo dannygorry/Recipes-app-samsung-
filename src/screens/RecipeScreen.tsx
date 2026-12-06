@@ -2,6 +2,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { normalizeTag } from '../search';
 import type { Recipe } from '../storage';
 import { fonts, radius, useTheme } from '../theme';
 import {
@@ -29,9 +30,23 @@ type Props = {
   onSettings: () => void;
   onRelisten: () => void;
   canListen: boolean;
+  allTags: string[];
+  onChangeTags: (tags: string[]) => void;
+  onTagPress: (tag: string) => void;
 };
 
-export function RecipeScreen({ recipe, onBack, onMakeRecipe, onDelete, onSettings, onRelisten, canListen }: Props) {
+export function RecipeScreen({
+  recipe,
+  onBack,
+  onMakeRecipe,
+  onDelete,
+  onSettings,
+  onRelisten,
+  canListen,
+  allTags,
+  onChangeTags,
+  onTagPress,
+}: Props) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -124,6 +139,10 @@ export function RecipeScreen({ recipe, onBack, onMakeRecipe, onDelete, onSetting
                 against the video.
               </Body>
             </View>
+          )}
+
+          {(r || (recipe.tags?.length ?? 0) > 0) && (
+            <Tags tags={recipe.tags ?? []} allTags={allTags} onChange={onChangeTags} onPress={onTagPress} />
           )}
 
           {r && (
@@ -271,6 +290,118 @@ export function RecipeScreen({ recipe, onBack, onMakeRecipe, onDelete, onSetting
   );
 }
 
+// Tap a tag to see every recipe with it; Edit to add or remove tags.
+function Tags({
+  tags,
+  allTags,
+  onChange,
+  onPress,
+}: {
+  tags: string[];
+  allTags: string[];
+  onChange: (tags: string[]) => void;
+  onPress: (tag: string) => void;
+}) {
+  const { c } = useTheme();
+  const [editing, setEditing] = useState(false);
+  const [input, setInput] = useState('');
+  const typed = normalizeTag(input);
+  const suggestions = allTags.filter((t) => !tags.includes(t) && (!typed || t.startsWith(typed))).slice(0, 8);
+
+  function add(tag: string) {
+    const t = normalizeTag(tag);
+    if (t && !tags.includes(t)) onChange([...tags, t]);
+    setInput('');
+  }
+
+  return (
+    <View>
+      <SectionHeader
+        title="Tags"
+        right={
+          <Pressable
+            onPress={() => {
+              tap();
+              if (editing && typed) add(typed);
+              setEditing(!editing);
+            }}
+            hitSlop={10}
+          >
+            <Label>{editing ? 'Done' : tags.length ? 'Edit' : 'Add'}</Label>
+          </Pressable>
+        }
+      />
+      <View style={styles.tagWrap}>
+        {tags.map((t) =>
+          editing ? (
+            <Pressable
+              key={t}
+              onPress={() => {
+                tap();
+                onChange(tags.filter((x) => x !== t));
+              }}
+              style={[styles.tag, { backgroundColor: c.inverse, borderColor: c.inverse }]}
+              accessibilityLabel={`Remove ${t}`}
+            >
+              <Label style={{ color: c.onInverse }}>#{t}</Label>
+              <Icon name="close" size={16} color={c.onInverse} />
+            </Pressable>
+          ) : (
+            <Pressable
+              key={t}
+              onPress={() => {
+                tap();
+                onPress(t);
+              }}
+              style={[styles.tag, { borderColor: c.border }]}
+            >
+              <Label style={{ color: c.text }}>#{t}</Label>
+            </Pressable>
+          ),
+        )}
+        {!editing && tags.length === 0 && (
+          <Body muted style={{ fontSize: 14 }}>
+            No tags yet.
+          </Body>
+        )}
+      </View>
+      {editing && (
+        <>
+          <TextInput
+            style={[styles.tagInput, { backgroundColor: c.surface, borderColor: c.border, color: c.text }]}
+            placeholder="Add a tag, e.g. dinner"
+            placeholderTextColor={c.textFaint}
+            value={input}
+            onChangeText={setInput}
+            onSubmitEditing={() => add(input)}
+            submitBehavior="submit"
+            returnKeyType="done"
+            autoCapitalize="none"
+            autoFocus={tags.length === 0}
+          />
+          {suggestions.length > 0 && (
+            <View style={[styles.tagWrap, { marginTop: 10 }]}>
+              {suggestions.map((t) => (
+                <Pressable
+                  key={t}
+                  onPress={() => {
+                    tap();
+                    add(t);
+                  }}
+                  style={[styles.tag, { borderColor: c.border, borderStyle: 'dashed' }]}
+                >
+                  <Icon name="add" size={16} color={c.textMuted} />
+                  <Label muted>{t}</Label>
+                </Pressable>
+              ))}
+            </View>
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.stat}>
@@ -304,6 +435,25 @@ const styles = StyleSheet.create({
     borderRadius: radius.card,
     borderWidth: StyleSheet.hairlineWidth,
     paddingVertical: 16,
+  },
+  tagWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  tag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: radius.pill,
+    borderWidth: 1.5,
+    paddingHorizontal: 14,
+    height: 36,
+  },
+  tagInput: {
+    marginTop: 14,
+    borderRadius: radius.input,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    height: 48,
+    fontFamily: fonts.body,
+    fontSize: 16,
   },
   stat: { flex: 1, alignItems: 'center', paddingHorizontal: 8 },
   divider: { width: StyleSheet.hairlineWidth, marginVertical: 4 },

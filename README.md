@@ -19,7 +19,7 @@ A personal phone app that turns TikTok and Instagram Reels links into a recipe b
 - [x] Turn the caption into a structured recipe with Claude
 - [x] Recipe screen: ingredients, steps, notes, and a box to paste the recipe text when the caption is missing
 - [x] Listen to the video on the phone and use what's said, alongside the caption
-- [ ] Search and tags
+- [x] Search by ingredient and tags
 - [ ] Build for your own phone with EAS
 
 ## Listening to the video
@@ -41,6 +41,13 @@ transcript and caption and picks the one that shows the finished dish, which bec
 
 The transcript and caption both go to Claude. If listening fails, the recipe is made from the caption
 alone and the recipe screen says why. Listening only works in the installed app, not in Expo Go.
+
+## Search and tags
+
+- Type a dish, or a list of ingredients separated by commas ("chicken, rice"). A recipe shows up only if it has all of them, and its card lists the matching ingredient lines.
+- Claude gives each new recipe 3 to 6 tags, reusing tags already in your book. Tap the tag chips on the home screen to filter; picking several shows recipes that have all of them.
+- On a recipe, tap a tag to see everything with it, or tap Edit to add and remove tags. Your own edits are kept if the recipe is remade.
+- Recipes saved before tags existed get them when you tap Remake recipe, or you can add them yourself.
 
 ## Claude API key
 

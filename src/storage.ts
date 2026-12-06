@@ -17,8 +17,10 @@ export type Recipe = {
   progress?: string; // current step while processing
   author?: string;
   thumbnailUrl?: string;
+  tags?: string[]; // lowercase, e.g. "dinner", "italian", "chicken"
+  tagsEdited?: boolean; // the user changed the tags, so remaking the recipe keeps them
   photoUri?: string; // still of the finished dish picked from the video, saved on the phone
-  recipe?: Omit<ExtractedRecipe, 'isRecipe' | 'photoFrame'>;
+  recipe?: Omit<ExtractedRecipe, 'isRecipe' | 'photoFrame' | 'tags'>;
 };
 
 const KEY = 'recipes:v1';
