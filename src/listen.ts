@@ -1,5 +1,5 @@
 // Link -> video file -> 16 kHz WAV -> transcript, all on the phone.
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { AudioExtract } from '../modules/audio-extract';
 import { TranscribeError } from './errors';
@@ -40,6 +40,18 @@ export async function transcribeVideo(url: string, onStep: (step: string) => voi
         // Cache files; Android clears them eventually.
       }
     }
+  }
+}
+
+// Deletes videos and audio left behind if the app was closed while listening.
+// Only call this when nothing is being listened to (e.g. at startup).
+export function deleteLeftoverMedia(): void {
+  try {
+    for (const item of new Directory(Paths.cache).list()) {
+      if (item instanceof File && /^(video-\d+\.mp4|audio-\d+\.wav)$/.test(item.name)) item.delete();
+    }
+  } catch {
+    // Nothing to clean up, or the cache isn't readable; Android clears it eventually.
   }
 }
 

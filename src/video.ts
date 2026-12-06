@@ -37,6 +37,12 @@ export async function downloadVideo(url: string): Promise<File> {
   if (data.byteLength === 0) throw new VideoError('The video download was empty.');
 
   const file = new File(Paths.cache, `video-${Date.now()}.mp4`);
-  await file.write(data);
+  try {
+    await file.write(data);
+  } catch (e) {
+    // Don't leave a half-written video behind.
+    if (file.exists) file.delete();
+    throw e;
+  }
   return file;
 }

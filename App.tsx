@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler } from 'react-native';
 import { extractRecipe, RecipeError } from './src/ai';
 import { fetchPostInfo } from './src/fetchPost';
-import { canListen, listenErrorMessage, transcribeVideo } from './src/listen';
+import { canListen, deleteLeftoverMedia, listenErrorMessage, transcribeVideo } from './src/listen';
 import { detectSource, extractUrl } from './src/links';
 import { ListScreen } from './src/screens/ListScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
@@ -25,6 +25,7 @@ export default function App() {
 
   // Load saved recipes once, then save every change.
   useEffect(() => {
+    deleteLeftoverMedia(); // runs before any listening starts
     loadRecipes()
       .then(setRecipes)
       .finally(() => setLoaded(true));
