@@ -124,6 +124,31 @@ function scaleAmount(amount: string, factor: number, unit: string, kind: Kind | 
 }
 
 // The scaled amount + unit, keeping the original spacing between them.
+// Eggs can't be split, so egg counts round to whole eggs (at least 1): 3 eggs ×0.5 → 2 eggs, not 1½.
+const EGG = /^\s*(?:(?:large|medium|small|free[- ]range|whole|beaten)\s+)*eggs?\b/i;
+
+function scaleCount(amount: string, factor: number, after: string): string {
+  if (!EGG.test(after)) return replaceAmount(amount, '', '', factor);
+  const parts = amount
+    .split(/\s*(?:-|–|to)\s*/)
+    .map((p) => String(Math.max(1, Math.round(parseNum(p) * factor))));
+  return parts.length > 1 && parts[0] !== parts[1] ? `${parts[0]}-${parts[1]}` : parts[0];
+}
+
+// "1 eggs" → "1 egg", "2 egg" → "2 eggs" (and the same for yolks and whites) after scaling.
+function eggWords(text: string): string {
+  const adj = '((?:\\s+(?:large|medium|small|free[- ]range|whole|beaten))*\\s+)';
+  return text
+    .replace(new RegExp(`(?<![\\d.,/-])(1)${adj}(egg\\s+(?:yolk|white))s\\b`, 'gi'), '$1$2$3')
+    .replace(new RegExp(`(?<![\\d.,/])(\\d+(?:-\\d+)?)${adj}(egg\\s+(?:yolk|white))(?!s)\\b`, 'gi'), (m, n, a, w) =>
+      n === '1' ? m : `${n}${a}${w}s`,
+    )
+    .replace(new RegExp(`(?<![\\d.,/-])(1)${adj}eggs\\b`, 'gi'), '$1$2egg')
+    .replace(new RegExp(`(?<![\\d.,/])(\\d+(?:-\\d+)?)${adj}egg\\b(?!s|\\s+(?:yolk|white))`, 'gi'), (m, n, a) =>
+      n === '1' ? m : `${n}${a}eggs`,
+    );
+}
+
 function replaceAmount(amount: string, space: string, unit: string, factor: number): string {
   const kind = unit ? UNITS[unit.toLowerCase()] : 'bare';
   const [a, u] = scaleAmount(amount, factor, unit, kind ?? 'bare').split('\u0000');
@@ -140,14 +165,16 @@ export function scaleIngredient(line: string, factor: number): string {
     return lead[1] + replaceAmount(lead[2], '', '', factor) + lead[3] + lead[4] + line.slice(lead[0].length);
   }
   let first = true;
-  return line.replace(new RegExp(`(?<![\\w.,/])(${AMOUNT})(\\s*)(${UNIT_RE})?(?![\\w])`, 'gi'), (m, amount, space, unit, offset) => {
+  const out = line.replace(new RegExp(`(?<![\\w.,/])(${AMOUNT})(\\s*)(${UNIT_RE})?(?![\\w])`, 'gi'), (m, amount, space, unit, offset) => {
     const atStart = first && /^\s*[-•*]?\s*$/.test(line.slice(0, offset));
     first = false;
     // Only measured amounts scale mid-line, so "(serves 4)" or "cut into 2 cm cubes" don't.
     if (!unit && !atStart) return m;
     if (!unit && /^\s*(°|degrees|%|cm|mm|inch)/i.test(line.slice(offset + m.length))) return m;
-    return replaceAmount(amount, space, unit ?? '', factor);
+    if (!unit) return scaleCount(amount, factor, line.slice(offset + amount.length)) + space;
+    return replaceAmount(amount, space, unit, factor);
   });
+  return eggWords(out);
 }
 
 // Words that follow a counted amount in the ingredients ("3 eggs", "2 chicken breasts"), so the same count in a
@@ -168,14 +195,16 @@ export function countedWords(ingredients: string[]): Set<string> {
 // ("crack in the 3 eggs"), and times, temperatures and sizes stay as they are.
 export function scaleStep(step: string, factor: number, counted: Set<string>): string {
   if (factor === 1) return step;
-  return step.replace(
+  const out = step.replace(
     new RegExp(`(?<![\\w.,/:])(${AMOUNT})(\\s*)(?:(${UNIT_RE})(?![\\w])|(?=\\s*([a-z]+)))`, 'gi'),
-    (m, amount, space, unit, nextWord) => {
+    (m, amount, space, unit, nextWord, offset) => {
       if (unit) return replaceAmount(amount, space, unit, factor);
-      if (nextWord && counted.has(nextWord.toLowerCase())) return replaceAmount(amount, '', '', factor) + space;
+      if (nextWord && counted.has(nextWord.toLowerCase()))
+        return scaleCount(amount, factor, step.slice(offset + amount.length)) + space;
       return m;
     },
   );
+  return eggWords(out);
 }
 
 // "4", "4-6 people", "Makes 12": the first number, the base the scaling works from.
