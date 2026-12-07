@@ -26,12 +26,25 @@ const SWAPS_DESCRIPTION =
   'acids, herbs, spices, proteins, sauces). Skip ingredients with no sensible swap, like water or salt, and the ' +
   'main ingredient when swapping it would make a different dish.';
 
+const SectionSchema = z.object({
+  title: z.string().describe('A short heading for this part, e.g. "Mac and cheese sauce", "Chicken marinade", "Coating".'),
+  firstIngredient: z.number().int().describe('Number (counting from 0) of the first ingredient in this part.'),
+});
+export type Section = z.infer<typeof SectionSchema>;
+
+const SECTIONS_DESCRIPTION =
+  'When the dish is made of separate parts (e.g. a sauce, a marinade, a coating, a glaze, a topping), one entry per ' +
+  'part in order, with the ingredients listed part by part. Empty when the recipe is one part.';
+
 const RecipeSchema = z.object({
   isRecipe: z.boolean().describe('False if the post is not about a dish or drink.'),
   title: z.string(),
   servings: z.string().nullable(),
   totalTime: z.string().nullable().describe('For example "30 min". Null if unknown.'),
-  ingredients: z.array(z.string()).describe('One per line, with the amount first, e.g. "2 tbsp olive oil".'),
+  ingredients: z
+    .array(z.string())
+    .describe('One per line, with the amount first, e.g. "2 tbsp olive oil". Listed part by part when the dish has parts.'),
+  sections: z.array(SectionSchema).describe(SECTIONS_DESCRIPTION),
   steps: z.array(z.string()),
   notes: z.string().nullable().describe('Tips or substitutions from the post. Null if none.'),
   swaps: z.array(SwapSchema).describe(SWAPS_DESCRIPTION),
@@ -102,6 +115,9 @@ with sensible, standard amounts and steps for that dish, and set filledGaps to t
 When you have the video file itself, give photoTimeSec: the second where the finished dish (cooked, plated or served) is
 shown most clearly and attractively, for the recipe's photo. Prefer a still moment without big text over it.
 Write steps as short, clear instructions.
+When the dish has separate parts (a sauce, a marinade, a coating, a glaze...), list the ingredients part by part and
+name each part in sections, so an ingredient used in two parts (e.g. garlic powder in the sauce and in the coating)
+clearly belongs to each. Within one part, never list the same ingredient twice: combine the amounts.
 ${METRIC_RULES}
 ${SWAP_GUIDE}`;
 
@@ -177,7 +193,48 @@ export async function extractRecipe(
   if (!out.isRecipe) throw new RecipeError("This post doesn't look like a recipe.");
   const photoFrame = out.photoFrame != null && out.photoFrame >= 0 && out.photoFrame < frames.length ? out.photoFrame : null;
   const photoTimeSec = post.video && out.photoTimeSec != null && out.photoTimeSec >= 0 ? out.photoTimeSec : null;
-  return { ...out, photoFrame, photoTimeSec, swaps: cleanSwaps(out.swaps, out.ingredients.length) };
+  return {
+    ...out,
+    photoFrame,
+    photoTimeSec,
+    swaps: cleanSwaps(out.swaps, out.ingredients.length),
+    sections: cleanSections(out.sections, out.ingredients.length),
+  };
+}
+
+const SectionsOnly = z.object({ sections: z.array(SectionSchema).describe(SECTIONS_DESCRIPTION) });
+
+// Parts for a recipe made before the app grouped ingredients (only asked for recipes with repeated ingredients).
+export async function findSections(
+  ai: AI,
+  recipe: { title: string; ingredients: string[]; steps: string[] },
+): Promise<Section[]> {
+  const text = [
+    `Recipe: ${recipe.title}`,
+    `Ingredients (numbered from 0, in order):\n${recipe.ingredients.map((x, i) => `${i}. ${x}`).join('\n')}`,
+    `Method:\n${recipe.steps.join('\n')}`,
+  ].join('\n\n');
+  const out = await generate(
+    ai,
+    'You find the separate parts of a recipe (e.g. a sauce, a marinade, a coating, a glaze, a topping) from its ' +
+      'ingredient list, which is already in order part by part, and its method. Give each part a short heading and ' +
+      'the number of its first ingredient. If the ingredients are not grouped by part, or the recipe is one part, ' +
+      'return no sections.',
+    [{ text }],
+    SectionsOnly,
+  );
+  return cleanSections(out.sections, recipe.ingredients.length);
+}
+
+// Keeps parts that point at real ingredients, in order. A single part covering everything isn't worth a heading.
+export function cleanSections(sections: Section[], ingredientCount: number): Section[] {
+  const seen = new Set<number>();
+  const ok = sections
+    .filter((s) => s.title.trim() && s.firstIngredient >= 0 && s.firstIngredient < ingredientCount)
+    .sort((a, b) => a.firstIngredient - b.firstIngredient)
+    .filter((s) => !seen.has(s.firstIngredient) && seen.add(s.firstIngredient))
+    .map((s) => ({ title: s.title.trim(), firstIngredient: s.firstIngredient }));
+  return ok.length >= 2 ? ok : [];
 }
 
 const SwapsOnly = z.object({ swaps: z.array(SwapSchema).describe(SWAPS_DESCRIPTION) });

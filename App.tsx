@@ -14,6 +14,7 @@ import { AppState, BackHandler, View } from 'react-native';
 import {
   convertToMetric,
   extractRecipe,
+  findSections,
   PROVIDER_NAME,
   RecipeError,
   setNetworkWaiter,
@@ -50,6 +51,7 @@ import { EMPTY_FILTER, normalizeTags, tagCounts, type ListFilter } from './src/s
 import {
   addFromRecipe,
   addOwnItem,
+  hasRepeatedIngredients,
   itemsLeft,
   linesToAdd,
   loadShopping,
@@ -478,7 +480,8 @@ export default function App() {
     return () => sub.remove();
   }, [loaded, makeRecipe]);
 
-  // Recipes made before the app went metric are rewritten in g / ml / °C, once each, in the background.
+  // Recipes made before the app went metric are rewritten in g / ml / °C, and recipes with repeated ingredients
+  // are grouped into parts, once each, in the background.
   const converting = useRef(false);
   const convertOldRecipesToMetric = useCallback(async () => {
     if (converting.current) return;
@@ -495,6 +498,25 @@ export default function App() {
               // Skip if it was remade meanwhile.
               x.id === r.id && x.recipe === r.recipe && x.status === 'ready'
                 ? { ...x, metric: true, recipe: { ...x.recipe!, ...converted } }
+                : x,
+            ),
+          );
+        } catch {
+          // Try again next time the app starts.
+        }
+      }
+      // Recipes made before ingredients were grouped by part (sauce, coating...): only those with an
+      // ingredient listed more than once, which is when it matters.
+      const ungrouped = recipesRef.current.filter(
+        (r) => r.status === 'ready' && r.recipe && !r.recipe.sections && hasRepeatedIngredients(r.recipe.ingredients),
+      );
+      for (const r of ungrouped) {
+        try {
+          const sections = await withEachAI(ais, (ai) => findSections(ai, r.recipe!));
+          setRecipes((prev) =>
+            prev.map((x) =>
+              x.id === r.id && x.recipe && x.recipe.ingredients.join('\n') === r.recipe!.ingredients.join('\n')
+                ? { ...x, recipe: { ...x.recipe, sections } }
                 : x,
             ),
           );

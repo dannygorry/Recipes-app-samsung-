@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { ExtractedRecipe, Swap } from './ai';
+import type { ExtractedRecipe, Section, Swap } from './ai';
 import type { Source } from './links';
 
 export type RecipeStatus = 'processing' | 'ready' | 'needs-caption' | 'needs-key' | 'error';
@@ -24,8 +24,11 @@ export type Recipe = {
   sourceLink?: string; // the creator's recipe page that was used, if any
   watched?: boolean; // Gemini watched the whole video last time it was made
   photoPost?: boolean; // a TikTok slideshow: the recipe is read from its photos each time
-  recipe?: Omit<ExtractedRecipe, 'isRecipe' | 'photoFrame' | 'photoTimeSec' | 'tags' | 'swaps'> & {
+  recipe?: Omit<ExtractedRecipe, 'isRecipe' | 'photoFrame' | 'photoTimeSec' | 'tags' | 'swaps' | 'sections'> & {
     swaps?: Swap[]; // missing on recipes made before swaps existed
+    // Parts of the dish (sauce, coating...) with where their ingredients start. Missing on recipes made before
+    // the app grouped ingredients; [] once checked and found to be one part.
+    sections?: Section[];
   };
 };
 

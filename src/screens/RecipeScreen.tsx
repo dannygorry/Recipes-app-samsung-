@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -227,97 +227,105 @@ export function RecipeScreen({
                 const swap = r.swaps?.find((x) => x.ingredient === i);
                 const item = chosen[i] ?? original;
                 const open = openSwap === i;
+                const part = r.sections?.find((s) => s.firstIngredient === i);
                 return (
-                  <View key={i} style={[styles.ingredientBlock, { borderBottomColor: c.border }]}>
-                    <View style={styles.ingredientRow}>
-                      <Pressable
-                        onPress={() => toggle(i)}
-                        style={styles.ingredient}
-                        accessibilityRole="checkbox"
-                        accessibilityState={{ checked: done }}
-                      >
-                        <View
-                          style={[
-                            styles.check,
-                            {
-                              borderColor: done ? c.inverse : c.textFaint,
-                              backgroundColor: done ? c.inverse : 'transparent',
-                            },
-                          ]}
-                        >
-                          {done && <Icon name="checkmark" size={16} color={c.onInverse} />}
-                        </View>
-                        <View style={{ flex: 1 }}>
-                          <Body
-                            style={{
-                              color: done ? c.textFaint : c.text,
-                              textDecorationLine: done ? 'line-through' : 'none',
-                            }}
-                          >
-                            {item}
-                          </Body>
-                          {chosen[i] && (
-                            <Body muted style={{ fontSize: 13, marginTop: 2 }}>
-                              Instead of {original}
-                            </Body>
-                          )}
-                        </View>
-                      </Pressable>
-                      {swap && (
+                  <Fragment key={i}>
+                    {part && (
+                      <Label style={[styles.partTitle, { color: c.textMuted }]} accessibilityRole="header">
+                        {part.title}
+                      </Label>
+                    )}
+                    <View style={[styles.ingredientBlock, { borderBottomColor: c.border }]}>
+                      <View style={styles.ingredientRow}>
                         <Pressable
-                          onPress={() => {
-                            tap();
-                            setOpenSwap(open ? null : i);
-                          }}
-                          hitSlop={8}
-                          style={[
-                            styles.swapButton,
-                            open || chosen[i]
-                              ? { backgroundColor: c.inverse, borderColor: c.inverse }
-                              : { borderColor: c.border },
-                          ]}
-                          accessibilityLabel={`Swaps for ${original}`}
+                          onPress={() => toggle(i)}
+                          style={styles.ingredient}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: done }}
                         >
-                          <Icon name="swap-horizontal" size={18} color={open || chosen[i] ? c.onInverse : c.text} />
+                          <View
+                            style={[
+                              styles.check,
+                              {
+                                borderColor: done ? c.inverse : c.textFaint,
+                                backgroundColor: done ? c.inverse : 'transparent',
+                              },
+                            ]}
+                          >
+                            {done && <Icon name="checkmark" size={16} color={c.onInverse} />}
+                          </View>
+                          <View style={{ flex: 1 }}>
+                            <Body
+                              style={{
+                                color: done ? c.textFaint : c.text,
+                                textDecorationLine: done ? 'line-through' : 'none',
+                              }}
+                            >
+                              {item}
+                            </Body>
+                            {chosen[i] && (
+                              <Body muted style={{ fontSize: 13, marginTop: 2 }}>
+                                Instead of {original}
+                              </Body>
+                            )}
+                          </View>
                         </Pressable>
+                        {swap && (
+                          <Pressable
+                            onPress={() => {
+                              tap();
+                              setOpenSwap(open ? null : i);
+                            }}
+                            hitSlop={8}
+                            style={[
+                              styles.swapButton,
+                              open || chosen[i]
+                                ? { backgroundColor: c.inverse, borderColor: c.inverse }
+                                : { borderColor: c.border },
+                            ]}
+                            accessibilityLabel={`Swaps for ${original}`}
+                          >
+                            <Icon name="swap-horizontal" size={18} color={open || chosen[i] ? c.onInverse : c.text} />
+                          </Pressable>
+                        )}
+                      </View>
+                      {open && swap && (
+                        <View style={[styles.swapList, { backgroundColor: c.surface, borderColor: c.border }]}>
+                          {[{ name: original, note: 'As in the video' }, ...swap.alternatives].map((alt, k) => {
+                            const selected = k === 0 ? !chosen[i] : chosen[i] === alt.name;
+                            return (
+                              <Pressable
+                                key={k}
+                                onPress={() => {
+                                  tap();
+                                  setChosen((prev) => {
+                                    const next = { ...prev };
+                                    if (k === 0) delete next[i];
+                                    else next[i] = alt.name;
+                                    return next;
+                                  });
+                                  setOpenSwap(null);
+                                }}
+                                style={[styles.swapOption, k > 0 && { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth }]}
+                              >
+                                <Icon
+                                  name={selected ? 'radio-button-on' : 'radio-button-off'}
+                                  size={20}
+                                  color={selected ? c.text : c.textFaint}
+                                />
+                                <View style={{ flex: 1 }}>
+                                  <Body style={{ fontFamily: fonts.bodyMedium }}>{alt.name}</Body>
+                                  <Body muted style={{ fontSize: 13, lineHeight: 18, marginTop: 2 }}>
+                                    {alt.note}
+                                  </Body>
+                                </View>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
                       )}
                     </View>
-                    {open && swap && (
-                      <View style={[styles.swapList, { backgroundColor: c.surface, borderColor: c.border }]}>
-                        {[{ name: original, note: 'As in the video' }, ...swap.alternatives].map((alt, k) => {
-                          const selected = k === 0 ? !chosen[i] : chosen[i] === alt.name;
-                          return (
-                            <Pressable
-                              key={k}
-                              onPress={() => {
-                                tap();
-                                setChosen((prev) => {
-                                  const next = { ...prev };
-                                  if (k === 0) delete next[i];
-                                  else next[i] = alt.name;
-                                  return next;
-                                });
-                                setOpenSwap(null);
-                              }}
-                              style={[styles.swapOption, k > 0 && { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth }]}
-                            >
-                              <Icon
-                                name={selected ? 'radio-button-on' : 'radio-button-off'}
-                                size={20}
-                                color={selected ? c.text : c.textFaint}
-                              />
-                              <View style={{ flex: 1 }}>
-                                <Body style={{ fontFamily: fonts.bodyMedium }}>{alt.name}</Body>
-                                <Body muted style={{ fontSize: 13, lineHeight: 18, marginTop: 2 }}>
-                                  {alt.note}
-                                </Body>
-                              </View>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    )}
-                  </View>
+                  </Fragment>
                 );
               })}
               {(r.swaps?.length ?? 0) > 0 && (
@@ -656,6 +664,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
+  partTitle: { fontSize: 13, letterSpacing: 1.2, textTransform: 'uppercase', marginTop: 22, marginBottom: 2 },
   heroText: { position: 'absolute', left: 20, right: 20 },
   topBar: {
     position: 'absolute',

@@ -82,6 +82,14 @@ Instagram hides most Reels from apps that aren't logged in. The app tries two th
 
 Neither route is an official Instagram API, so they may break when Instagram changes, and the login route goes against Instagram's terms for automated use. Keep it to your own recipes. If the login expires, the app asks you to connect again.
 
+## Recipes with parts
+
+Dishes made of separate parts (e.g. a sauce, a marinade, a coating, a hot oil) have their ingredients listed part
+by part under headings, so an ingredient used in several parts (garlic powder in the sauce and the coating) reads
+clearly instead of looking repeated. Recipes saved before this are grouped once in the background, but only those
+with an ingredient listed more than once. On the shopping list, those repeats are added together (3 × 1 tsp garlic
+powder = 1 tbsp).
+
 ## Shopping list
 
 - On a recipe, tick what you already have, then tap **Add to shopping list**. Gemini turns each line into a plain

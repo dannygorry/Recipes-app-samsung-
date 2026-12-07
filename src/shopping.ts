@@ -92,13 +92,16 @@ export function addFromRecipe(
   recipe: { id: string; title: string },
   parsed: ParsedLine[],
 ): { items: ShoppingEntry[]; added: number } {
-  const open = new Set(items.filter((i) => i.recipeId === recipe.id && !i.checked).map((i) => lineKey(i.line)));
+  // How many of each line to add (lines already on the list unticked aren't added again).
+  const toAdd = new Map<string, number>();
+  for (const l of linesToAdd(items, recipe.id, parsed.map((p) => p.line))) toAdd.set(lineKey(l), (toAdd.get(lineKey(l)) ?? 0) + 1);
   const now = Date.now();
   const fresh: ShoppingEntry[] = [];
   for (const p of parsed) {
     const k = lineKey(p.line);
-    if (!k || open.has(k)) continue;
-    open.add(k);
+    const left = toAdd.get(k) ?? 0;
+    if (!k || left <= 0) continue;
+    toAdd.set(k, left - 1);
     fresh.push({ ...p, id: newId(), checked: false, recipeId: recipe.id, recipeTitle: recipe.title, addedAt: now });
   }
   // Ticked lines from this recipe are replaced, so the list doesn't keep last week's shop.
@@ -107,18 +110,34 @@ export function addFromRecipe(
   return { items: [...keep, ...fresh], added: fresh.length };
 }
 
-// The lines that aren't already on the list (unticked) for this recipe.
+// The lines that aren't already on the list (unticked) for this recipe. A line the recipe uses twice
+// (e.g. "1 tsp garlic powder" in the sauce and in the coating) counts twice.
 export function linesToAdd(items: ShoppingEntry[], recipeId: string, lines: string[]): string[] {
-  const open = new Set(items.filter((i) => i.recipeId === recipeId && !i.checked).map((i) => lineKey(i.line)));
+  const open = new Map<string, number>();
+  for (const i of items) {
+    if (i.recipeId === recipeId && !i.checked) open.set(lineKey(i.line), (open.get(lineKey(i.line)) ?? 0) + 1);
+  }
   const out: string[] = [];
   for (const l of lines) {
     const k = lineKey(l);
-    if (k && !open.has(k)) {
-      open.add(k);
-      out.push(l);
-    }
+    if (!k) continue;
+    const already = open.get(k) ?? 0;
+    if (already > 0) open.set(k, already - 1);
+    else out.push(l);
   }
   return out;
+}
+
+// True if the same ingredient appears more than once (a sign the recipe has parts, like a sauce and a coating).
+export function hasRepeatedIngredients(lines: string[]): boolean {
+  const seen = new Set<string>();
+  for (const l of lines) {
+    const k = nameKey(parseLineLocally(l).name);
+    if (!k) continue;
+    if (seen.has(k)) return true;
+    seen.add(k);
+  }
+  return false;
 }
 
 // An item typed in by hand. It joins the same item from recipes if the name matches.
@@ -334,10 +353,10 @@ function cleanName(text: string): string {
 
 const CATEGORY_WORDS: [Category, RegExp][] = [
   ['Frozen', /\bfrozen\b|\bice cream\b/],
-  ['Herbs & spices', /\b(salt|pepper(?:corns)?|cumin|paprika|turmeric|cinnamon|nutmeg|oregano|thyme|rosemary|basil|parsley|coriander|cilantro|dill|mint|chilli (?:flakes|powder)|chili (?:flakes|powder)|garam masala|curry powder|bay lea(?:f|ves)|cardamom|clove|cayenne|sage|spice|seasoning|vanilla)\b/],
+  ['Herbs & spices', /\b((?:garlic|onion|chilli|chili|curry|mustard|ginger) (?:powder|granules|flakes)|salt|pepper(?:corns)?|cumin|paprika|turmeric|cinnamon|nutmeg|oregano|thyme|rosemary|basil|parsley|coriander|cilantro|dill|mint|chilli (?:flakes|powder)|chili (?:flakes|powder)|garam masala|curry powder|bay lea(?:f|ves)|cardamom|clove|cayenne|sage|spice|seasoning|vanilla)\b/],
   ['Pantry', /\b(flour|sugar|oil|vinegar|sauce|rice|pasta|noodles|stock|broth|honey|syrup|beans|lentils|chickpeas|oats|baking|yeast|cocoa|chocolate|nuts?|almonds?|peanuts?|cashews?|seeds?|mustard|ketchup|mayo|mayonnaise|paste|tinned|canned|coconut milk|soy|cornflour|cornstarch|breadcrumbs|panko|jam|tahini|olives|capers)\b/],
   ['Meat & fish', /\b(chicken|beef|pork|lamb|mince|bacon|sausages?|ham|turkey|duck|steak|salmon|tuna|cod|prawns?|shrimp|fish|chorizo|pancetta|anchov(?:y|ies)|mussels|squid)\b/],
-  ['Dairy & eggs', /\b(milk|butter|cheese|cream|yoghurt|yogurt|eggs?|parmesan|mozzarella|feta|cheddar|ricotta|mascarpone|ghee|cr[eè]me fra[iî]che|halloumi|paneer)\b/],
+  ['Dairy & eggs', /\b(buttermilk|milk|butter|cheese|cream|yoghurt|yogurt|eggs?|parmesan|mozzarella|feta|cheddar|ricotta|mascarpone|ghee|cr[eè]me fra[iî]che|halloumi|paneer)\b/],
   ['Bakery', /\b(bread|buns?|rolls?|tortillas?|wraps?|pitta|pita|naan|bagels?|brioche|baguette|croissants?)\b/],
   ['Drinks', /\b(wine|beer|soda|lemonade|coffee|tea|sparkling water)\b/],
   ['Fruit & veg', /\b(onions?|shallots?|garlic|ginger|tomato(?:es)?|potato(?:es)?|carrots?|celery|peppers?|capsicum|chill(?:i|ies)|lemons?|limes?|oranges?|apples?|bananas?|berries|spinach|kale|lettuce|cucumber|courgettes?|zucchini|aubergines?|eggplant|mushrooms?|broccoli|cauliflower|cabbage|leeks?|spring onions?|scallions?|avocados?|corn|peas|beans? sprouts|sweet potato(?:es)?|squash|pumpkin|herbs?|lemongrass|beetroot|radish(?:es)?|rocket|arugula|mango|pineapple|grapes?)\b/],
