@@ -82,7 +82,16 @@ Neither route is an official Instagram API, so they may break when Instagram cha
 
 ## Shopping list
 
-- On a recipe, tick what you already have, then tap **Add to shopping list**. The rest go on the list, grouped by recipe. Adding the same recipe again doesn't duplicate lines.
+- On a recipe, tick what you already have, then tap **Add to shopping list**. Gemini turns each line into a plain
+  item to buy with an amount ("900 g chicken thighs, diced" → chicken thighs, 900 g), reusing names already on
+  the list. Without a key or connection the phone reads the amounts itself.
+- The same item from different recipes is one line with the amounts added up: 900 g + 500 g chicken thighs shows
+  as 1.4 kg, 2 + 1 onions as 3, 1 tbsp + 2 tsp olive oil as 1 tbsp + 2 tsp. Each line shows which recipes need it;
+  long-press it to see each recipe's original line. Items you type ("chicken thighs 200g") join the same line.
+- The list is sorted by supermarket aisle (fruit & veg, meat & fish, dairy & eggs, bakery, pantry, herbs & spices,
+  frozen, drinks). The recipes it's for are shown at the top; tap × on one to take its items off.
+- Ticking a line ticks it for every recipe; if you add another recipe needing it later, it reappears with just the
+  new amount. Adding the same recipe again doesn't duplicate anything.
 - Open the list with the cart button on the home screen; the badge shows what's left to buy. Tick items off as you shop, add your own, clear ticked items, or send the list to someone with the share button.
 - The list is kept on the phone.
 

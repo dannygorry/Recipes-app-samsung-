@@ -9,9 +9,9 @@ import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTheme } from './src/theme';
 import { useIncomingShare } from 'expo-sharing';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, View } from 'react-native';
-import { convertToMetric, extractRecipe, RecipeError, setNetworkWaiter, suggestSwaps } from './src/ai';
+import { convertToMetric, extractRecipe, RecipeError, setNetworkWaiter, shoppingItems, suggestSwaps } from './src/ai';
 import { fetchPostInfo, type InstagramLogin, type PostInfo } from './src/fetchPost';
 import { fetchInstagramWithLogin, InstagramLoginScreen, isInstagramConnected } from './src/instagram';
 import { HiddenPageBridge } from './src/pageBridge';
@@ -36,7 +36,16 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { ShoppingScreen } from './src/screens/ShoppingScreen';
 import { getApiKey } from './src/settings';
 import { EMPTY_FILTER, normalizeTags, tagCounts, type ListFilter } from './src/search';
-import { addFromRecipe, addOwnItem, loadShopping, saveShopping, type ShoppingItem } from './src/shopping';
+import {
+  addFromRecipe,
+  addOwnItem,
+  itemsLeft,
+  linesToAdd,
+  loadShopping,
+  parseLineLocally,
+  saveShopping,
+  type ShoppingEntry,
+} from './src/shopping';
 import { loadRecipes, saveRecipes, type Recipe } from './src/storage';
 
 type VideoMedia = {
@@ -93,9 +102,9 @@ export default function App() {
   const { sharedPayloads, clearSharedPayloads } = useIncomingShare();
   const recipesRef = useRef<Recipe[]>([]);
   recipesRef.current = recipes;
-  const [shopping, setShoppingState] = useState<ShoppingItem[]>([]);
-  const shoppingRef = useRef<ShoppingItem[]>([]);
-  const setShopping = useCallback((next: ShoppingItem[]) => {
+  const [shopping, setShoppingState] = useState<ShoppingEntry[]>([]);
+  const shoppingRef = useRef<ShoppingEntry[]>([]);
+  const setShopping = useCallback((next: ShoppingEntry[]) => {
     shoppingRef.current = next;
     setShoppingState(next);
     saveShopping(next).catch(() => setMessage({ text: 'Could not save the shopping list.', isError: true }));
@@ -476,7 +485,7 @@ export default function App() {
       )
       .forEach((r) => makeRecipe(r.id, { relisten: true }));
   };
-  const unticked = shopping.filter((i) => !i.checked).length;
+  const unticked = useMemo(() => itemsLeft(shopping), [shopping]);
 
   if (!fontsLoaded) return <View style={{ flex: 1, backgroundColor: c.bg }} />;
 
@@ -495,10 +504,11 @@ export default function App() {
           <ShoppingScreen
             items={shopping}
             onBack={toList}
-            onToggle={(id) =>
-              setShopping(shoppingRef.current.map((i) => (i.id === id ? { ...i, checked: !i.checked } : i)))
+            onToggle={(ids, checked) =>
+              setShopping(shoppingRef.current.map((i) => (ids.includes(i.id) ? { ...i, checked } : i)))
             }
-            onRemove={(id) => setShopping(shoppingRef.current.filter((i) => i.id !== id))}
+            onRemove={(ids) => setShopping(shoppingRef.current.filter((i) => !ids.includes(i.id)))}
+            onRemoveRecipe={(recipeId) => setShopping(shoppingRef.current.filter((i) => i.recipeId !== recipeId))}
             onAdd={(text) => setShopping(addOwnItem(shoppingRef.current, text))}
             onClear={(onlyTicked) => setShopping(onlyTicked ? shoppingRef.current.filter((i) => !i.checked) : [])}
             onOpenRecipe={(id) => {
@@ -509,8 +519,21 @@ export default function App() {
           <RecipeScreen
             key={open.id}
             recipe={open}
-            onAddToShopping={(lines) => {
-              const result = addFromRecipe(shoppingRef.current, { id: open.id, title: open.recipe?.title ?? 'Recipe' }, lines);
+            onAddToShopping={async (lines) => {
+              const fresh = linesToAdd(shoppingRef.current, open.id, lines);
+              if (!fresh.length) return 0;
+              // Gemini gives each line a plain shopping name, so the same thing from different recipes adds up.
+              // Without it (no key, no connection) the phone reads the amounts itself.
+              let parsed;
+              try {
+                const apiKey = await getApiKey();
+                if (!apiKey) throw new Error('no key');
+                const known = [...new Set(shoppingRef.current.map((i) => i.name))];
+                parsed = await shoppingItems(apiKey, fresh, known);
+              } catch {
+                parsed = fresh.map(parseLineLocally);
+              }
+              const result = addFromRecipe(shoppingRef.current, { id: open.id, title: open.recipe?.title ?? 'Recipe' }, parsed);
               setShopping(result.items);
               return result.added;
             }}

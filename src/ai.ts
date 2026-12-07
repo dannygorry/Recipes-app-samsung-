@@ -1,5 +1,6 @@
 // Turns a post into a recipe with Google's Gemini API (free tier), over plain HTTPS.
 import * as z from 'zod/v4';
+import { CATEGORIES, type ParsedLine } from './shopping';
 
 const SwapSchema = z.object({
   ingredient: z.number().int().describe('Index of the ingredient in the ingredients list, counting from 0.'),
@@ -219,6 +220,54 @@ export async function convertToMetric(
     alternatives: s.alternatives.map((a, k) => ({ ...a, name: out.swapNames[i]?.[k] ?? a.name })),
   }));
   return { ingredients: out.ingredients, steps: out.steps, notes: out.notes, swaps: recipe.swaps ? converted : undefined };
+}
+
+const SHOP_UNITS = ['g', 'ml', 'tsp', 'tbsp', 'clove', 'can', 'jar', 'bunch', 'pinch', 'sprig', 'slice', 'pack', 'handful', 'stick', 'head'] as const;
+
+const ShoppingSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        name: z.string(),
+        amount: z.number().nullable(),
+        unit: z.enum(SHOP_UNITS).nullable(),
+        category: z.enum(CATEGORIES),
+      }),
+    )
+    .describe('One item per ingredient line, in the same order.'),
+});
+
+// Turns ingredient lines into shopping items with a plain name, so the same thing from different recipes
+// can be added together. `knownNames` are the names already on the list, to reuse for the same thing.
+export async function shoppingItems(apiKey: string, lines: string[], knownNames: string[]): Promise<ParsedLine[]> {
+  const text = [
+    `Ingredient lines (numbered from 0):\n${lines.map((l, i) => `${i}. ${l}`).join('\n')}`,
+    `Names already on the shopping list: ${knownNames.length ? knownNames.join('; ') : '(none)'}`,
+  ].join('\n\n');
+  const out = await generate(
+    apiKey,
+    [
+      'You turn recipe ingredient lines into shopping list items. Return exactly one item per line, in the same order.',
+      'name: what to buy, lowercase, plural where natural ("chicken thighs", "red onions", "garlic", "plain flour"). ' +
+        'Leave out preparation and sizes (diced, chopped, softened, large, boneless). Keep what matters when buying: ' +
+        'the cut or variety (chicken thighs vs chicken breasts, red onions vs onions, ground cumin vs cumin seeds). ' +
+        'If a name already on the list is the same thing to buy, use that exact name.',
+      'amount and unit: the total to buy for that line. Weights in g (1 kg = 1000 g), liquids in ml (1 l = 1000 ml), ' +
+        'small amounts in tsp or tbsp as written. "2 x 400 g cans chopped tomatoes" is 800 g. A plain count ("2 onions") ' +
+        'has unit null. For a range, use the larger number. No amount given ("salt to taste") means amount null and unit null.',
+      'category: the supermarket aisle.',
+    ].join('\n'),
+    [{ text }],
+    ShoppingSchema,
+  );
+  if (out.items.length !== lines.length) throw new RecipeError('Gemini returned a different number of items.');
+  return out.items.map((item, i) => ({
+    line: lines[i].trim(),
+    name: item.name.trim().toLowerCase() || lines[i].trim(),
+    amount: item.amount != null && item.amount > 0 ? item.amount : null,
+    unit: item.amount != null ? item.unit : null,
+    category: item.category,
+  }));
 }
 
 // Drops swaps that point at an ingredient that doesn't exist, and merges repeats.

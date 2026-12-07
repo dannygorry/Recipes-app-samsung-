@@ -36,7 +36,7 @@ type Props = {
   allTags: string[];
   onChangeTags: (tags: string[]) => void;
   onTagPress: (tag: string) => void;
-  onAddToShopping: (lines: string[]) => number; // returns how many were added
+  onAddToShopping: (lines: string[]) => Promise<number>; // returns how many were added
   onOpenShopping: () => void;
   onFindSwaps: () => Promise<Swap[]>;
   onConnectInstagram: () => void;
@@ -71,6 +71,7 @@ export function RecipeScreen({
   const [findingSwaps, setFindingSwaps] = useState(false);
   const [swapError, setSwapError] = useState<string | null>(null);
   const [addedToList, setAddedToList] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
 
   // Swaps point at ingredient positions, so forget them when the recipe is remade.
   const ingredientsKey = recipe.recipe?.ingredients.join('\n');
@@ -85,7 +86,10 @@ export function RecipeScreen({
       .map((line, i) => (checked.has(i) ? null : chosen[i] ?? line))
       .filter((x): x is string => x !== null);
     tap();
-    setAddedToList(onAddToShopping(lines));
+    setAdding(true);
+    onAddToShopping(lines)
+      .then(setAddedToList)
+      .finally(() => setAdding(false));
   }
 
   async function findSwaps() {
@@ -325,10 +329,10 @@ export function RecipeScreen({
               {addedToList === null ? (
                 <>
                   <Button
-                    title="Add to shopping list"
+                    title={adding ? 'Adding…' : 'Add to shopping list'}
                     icon="cart-outline"
                     onPress={addToList}
-                    disabled={checked.size === r.ingredients.length}
+                    disabled={adding || checked.size === r.ingredients.length}
                     style={{ marginTop: 20 }}
                   />
                   <Body muted style={{ fontSize: 13, marginTop: 8, textAlign: 'center' }}>
