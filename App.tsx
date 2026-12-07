@@ -12,6 +12,7 @@ import { useIncomingShare } from 'expo-sharing';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, View } from 'react-native';
 import {
+  addAmountsToSteps,
   convertToMetric,
   extractRecipe,
   findSections,
@@ -282,6 +283,7 @@ export default function App() {
           tags,
           photoUri,
           metric: true,
+          stepAmounts: true,
           watched: used.watched || undefined,
           ...(used.video
             ? { transcriptNote: `${name} watched and listened to the whole video.` }
@@ -480,8 +482,8 @@ export default function App() {
     return () => sub.remove();
   }, [loaded, makeRecipe]);
 
-  // Recipes made before the app went metric are rewritten in g / ml / °C, and recipes with repeated ingredients
-  // are grouped into parts, once each, in the background.
+  // Recipes made before the app went metric are rewritten in g / ml / °C, recipes with repeated ingredients
+  // are grouped into parts, and amounts are added to older recipes' steps: once each, in the background.
   const converting = useRef(false);
   const convertOldRecipesToMetric = useCallback(async () => {
     if (converting.current) return;
@@ -517,6 +519,27 @@ export default function App() {
             prev.map((x) =>
               x.id === r.id && x.recipe && x.recipe.ingredients.join('\n') === r.recipe!.ingredients.join('\n')
                 ? { ...x, recipe: { ...x.recipe, sections } }
+                : x,
+            ),
+          );
+        } catch {
+          // Try again next time the app starts.
+        }
+      }
+      // Recipes made before the steps said how much to use ("Add the milk" -> "Add 240 ml milk").
+      // After the two passes above, so the amounts are metric and split by part.
+      await new Promise((r) => setTimeout(r, 50)); // let the parts just found reach recipesRef
+      const noAmounts = recipesRef.current.filter((r) => r.status === 'ready' && r.recipe && r.metric && !r.stepAmounts);
+      for (const { id } of noAmounts) {
+        const r = recipesRef.current.find((x) => x.id === id);
+        if (!r?.recipe || r.status !== 'ready') continue;
+        try {
+          const steps = await withEachAI(ais, (ai) => addAmountsToSteps(ai, r.recipe!));
+          setRecipes((prev) =>
+            prev.map((x) =>
+              // Skip if it was remade meanwhile.
+              x.id === id && x.recipe && x.recipe.steps.join('\n') === r.recipe!.steps.join('\n')
+                ? { ...x, stepAmounts: true, recipe: { ...x.recipe, steps } }
                 : x,
             ),
           );

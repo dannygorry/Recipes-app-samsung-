@@ -45,7 +45,7 @@ const RecipeSchema = z.object({
     .array(z.string())
     .describe('One per line, with the amount first, e.g. "2 tbsp olive oil". Listed part by part when the dish has parts.'),
   sections: z.array(SectionSchema).describe(SECTIONS_DESCRIPTION),
-  steps: z.array(z.string()),
+  steps: z.array(z.string()).describe('Short instructions in order, each naming the amounts of the ingredients it uses.'),
   notes: z.string().nullable().describe('Tips or substitutions from the post. Null if none.'),
   swaps: z.array(SwapSchema).describe(SWAPS_DESCRIPTION),
   tags: z
@@ -85,6 +85,11 @@ sauces, oils and baking powder. Round converted amounts to sensible kitchen numb
 about 125 g, 1 cup of sugar about 200 g, 1 cup of liquid 240 ml, 1 stick of butter 115 g, 1 lb 450 g, 1 oz 28 g).
 Counted items stay counted ("2 eggs", "1 onion"). Apply the same units in steps, notes and swaps.`;
 
+const STEP_AMOUNTS = `In the steps, give the amount of each ingredient where it is used, so the cook never has to look
+back at the ingredient list: "Whisk in 355 ml evaporated milk", not "Whisk in the milk". When an ingredient's total
+is split between steps or parts, say how much goes in each time ("Add half the garlic powder (½ tsp)", "Stir in the
+remaining 120 ml stock"). Use the same metric amounts as the ingredient list, and keep the steps short.`;
+
 const SYSTEM = `You turn a cooking video post (TikTok or Instagram Reel) into a clean recipe card.
 You get the post's caption and either the video itself (watch it and listen to it: what's said, what's shown,
 and any text on screen), or frames taken about every second through the whole video together with an automatic
@@ -115,6 +120,7 @@ with sensible, standard amounts and steps for that dish, and set filledGaps to t
 When you have the video file itself, give photoTimeSec: the second where the finished dish (cooked, plated or served) is
 shown most clearly and attractively, for the recipe's photo. Prefer a still moment without big text over it.
 Write steps as short, clear instructions.
+${STEP_AMOUNTS}
 When the dish has separate parts (a sauce, a marinade, a coating, a glaze...), list the ingredients part by part and
 name each part in sections, so an ingredient used in two parts (e.g. garlic powder in the sauce and in the coating)
 clearly belongs to each. Within one part, never list the same ingredient twice: combine the amounts.
@@ -200,6 +206,39 @@ export async function extractRecipe(
     swaps: cleanSwaps(out.swaps, out.ingredients.length),
     sections: cleanSections(out.sections, out.ingredients.length),
   };
+}
+
+const StepsOnly = z.object({
+  steps: z.array(z.string()).describe('The same steps, in the same order and the same number, with amounts added.'),
+});
+
+// Adds the amounts to the steps of a recipe made before steps had them ("Add the milk" -> "Add 240 ml milk").
+// Keeps the number and order of steps.
+export async function addAmountsToSteps(
+  ai: AI,
+  recipe: { title: string; ingredients: string[]; steps: string[]; sections?: Section[] },
+): Promise<string[]> {
+  const ingredientLines = recipe.ingredients.map((x, i) => {
+    const part = recipe.sections?.find((s) => s.firstIngredient === i);
+    return `${part ? `[${part.title}]\n` : ''}- ${x}`;
+  });
+  const text = [
+    `Recipe: ${recipe.title}`,
+    `Ingredients:\n${ingredientLines.join('\n')}`,
+    `Steps (numbered from 1):\n${recipe.steps.map((x, i) => `${i + 1}. ${x}`).join('\n')}`,
+  ].join('\n\n');
+  const out = await generate(
+    ai,
+    'You add ingredient amounts to a recipe\'s steps. Return the same steps, in the same order and the same number, ' +
+      'with the same wording apart from the amounts. Only use amounts from the ingredient list; when an ingredient ' +
+      `appears in several parts, use the amount from the part the step is about.\n${STEP_AMOUNTS}\n${METRIC_RULES}`,
+    [{ text }],
+    StepsOnly,
+  );
+  if (out.steps.length !== recipe.steps.length) {
+    throw new RecipeError(`${PROVIDER_NAME[ai.provider]} changed the number of steps. Try again.`);
+  }
+  return out.steps;
 }
 
 const SectionsOnly = z.object({ sections: z.array(SectionSchema).describe(SECTIONS_DESCRIPTION) });

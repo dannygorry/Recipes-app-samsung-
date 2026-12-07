@@ -82,6 +82,12 @@ Instagram hides most Reels from apps that aren't logged in. The app tries two th
 
 Neither route is an official Instagram API, so they may break when Instagram changes, and the login route goes against Instagram's terms for automated use. Keep it to your own recipes. If the login expires, the app asks you to connect again.
 
+## Amounts in the method
+
+Each step says how much of each ingredient it uses ("Whisk in 355 ml evaporated milk", "Add half the garlic powder
+(½ tsp)"), so you never have to look back up the list, even when an ingredient is split between steps or parts.
+Recipes saved before this get the amounts added to their steps once, in the background (same steps, same order).
+
 ## Recipes with parts
 
 Dishes made of separate parts (e.g. a sauce, a marinade, a coating, a hot oil) have their ingredients listed part
