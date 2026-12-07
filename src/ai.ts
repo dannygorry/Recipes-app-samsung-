@@ -1,6 +1,13 @@
-// Turns a post into a recipe with Google's Gemini API (free tier), over plain HTTPS.
+// Turns a post into a recipe with Google's Gemini (free tier, over plain HTTPS) or Anthropic's Claude Haiku
+// (paid, through Anthropic's SDK), whichever is chosen in Settings.
+import Anthropic from '@anthropic-ai/sdk';
+import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import * as z from 'zod/v4';
+import type { AI, Provider } from './settings';
 import { CATEGORIES, type ParsedLine } from './shopping';
+
+export const CLAUDE_MODEL = 'claude-haiku-5-5';
+export const PROVIDER_NAME: Record<Provider, string> = { gemini: 'Gemini', claude: 'Claude' };
 
 const SwapSchema = z.object({
   ingredient: z.number().int().describe('Index of the ingredient in the ingredients list, counting from 0.'),
@@ -67,7 +74,9 @@ Counted items stay counted ("2 eggs", "1 onion"). Apply the same units in steps,
 
 const SYSTEM = `You turn a cooking video post (TikTok or Instagram Reel) into a clean recipe card.
 You get the post's caption and either the video itself (watch it and listen to it: what's said, what's shown,
-and any text on screen) or, when the video couldn't be sent, an automatic transcript of what is said in it.
+and any text on screen), or frames taken about every second through the whole video together with an automatic
+transcript of what is said (look at every frame in order as if watching the video), or, when neither was possible,
+a transcript and a few stills.
 The caption may be short, full of hashtags and emojis, or written casually. The transcript comes from
 speech recognition, so expect misheard words (especially ingredient names and numbers), no speaker labels,
 and lyrics from background music; use common sense and the caption to correct them.
@@ -90,7 +99,7 @@ comments) over spoken ones.
 Ignore hashtags, promotions and calls to follow or like.
 Keep the creator's amounts and steps when they are given. When the caption leaves things out, fill them in
 with sensible, standard amounts and steps for that dish, and set filledGaps to true so the cook knows to check.
-When you have the video, give photoTimeSec: the second where the finished dish (cooked, plated or served) is
+When you have the video file itself, give photoTimeSec: the second where the finished dish (cooked, plated or served) is
 shown most clearly and attractively, for the recipe's photo. Prefer a still moment without big text over it.
 Write steps as short, clear instructions.
 ${METRIC_RULES}
@@ -102,7 +111,7 @@ type Frame = { base64: string; timeMs?: number; mediaType: string };
 export type GeminiVideo = { name: string; uri: string; mimeType: string };
 
 export async function extractRecipe(
-  apiKey: string,
+  ai: AI,
   post: {
     url: string;
     caption: string | null;
@@ -111,14 +120,16 @@ export async function extractRecipe(
     frames?: Frame[];
     photoPost?: boolean; // the frames are a slideshow's photos, not stills from a video
     video?: GeminiVideo | null; // the whole video, uploaded to Gemini
+    watchedFrames?: boolean; // the frames run through the whole video, about one a second (for Claude)
     existingTags?: string[];
     creatorComments?: string[]; // the creator's own comments on the post
     linkedRecipe?: { url: string; text: string } | null; // a recipe page the creator linked to
   },
 ): Promise<ExtractedRecipe> {
-  // Keep the request under Gemini's size limit for pictures sent inline.
+  if (post.video && ai.provider !== 'gemini') throw new RecipeError('Only Gemini can take the video file itself.');
+  // Keep the request under the size limit for pictures sent with it.
   const frames: Frame[] = [];
-  let budget = MAX_INLINE_CHARS;
+  let budget = ai.provider === 'gemini' ? MAX_INLINE_CHARS : MAX_CLAUDE_CHARS;
   for (const f of post.frames ?? []) {
     if (f.base64.length > budget) break;
     budget -= f.base64.length;
@@ -148,14 +159,21 @@ export async function extractRecipe(
             'For photoFrame, pick the photo that best shows the finished dish.'
           : post.video
             ? 'The video is attached: watch and listen to all of it, and read every piece of text shown on screen.'
-            : frames.length
+            : post.watchedFrames && frames.length
+              ? `The ${frames.length} frames above (numbered from 0) were taken about every ` +
+                `${frameSpacing(frames)} seconds through the whole video, in order, so together they show all of it. ` +
+                'Go through them in order like watching the video: read every piece of text shown on screen (overlays ' +
+                'often show ingredients, amounts, temperatures and times, sometimes in only one or two frames), and ' +
+                "follow what's done. The transcript is what's said. For photoFrame, pick the frame that best shows the " +
+                'finished dish.'
+              : frames.length
               ? `Stills: ${frames.length}, numbered from 0.`
               : 'No stills.',
         `Tags already in the cook's book: ${post.existingTags?.length ? post.existingTags.join(', ') : '(none yet)'}`,
       ].join('\n\n'),
     },
   ];
-  const out = await generate(apiKey, SYSTEM, parts, RecipeSchema);
+  const out = await generate(ai, SYSTEM, parts, RecipeSchema, 'medium');
   if (!out.isRecipe) throw new RecipeError("This post doesn't look like a recipe.");
   const photoFrame = out.photoFrame != null && out.photoFrame >= 0 && out.photoFrame < frames.length ? out.photoFrame : null;
   const photoTimeSec = post.video && out.photoTimeSec != null && out.photoTimeSec >= 0 ? out.photoTimeSec : null;
@@ -166,7 +184,7 @@ const SwapsOnly = z.object({ swaps: z.array(SwapSchema).describe(SWAPS_DESCRIPTI
 
 // Swaps for a recipe made before swaps existed.
 export async function suggestSwaps(
-  apiKey: string,
+  ai: AI,
   recipe: { title: string; ingredients: string[]; steps: string[] },
 ): Promise<Swap[]> {
   const text = [
@@ -175,7 +193,7 @@ export async function suggestSwaps(
     `Method:\n${recipe.steps.join('\n')}`,
   ].join('\n\n');
   const out = await generate(
-    apiKey,
+    ai,
     `You help a home cook swap ingredients in a recipe.\n${SWAP_GUIDE}\n${METRIC_RULES}`,
     [{ text }],
     SwapsOnly,
@@ -194,7 +212,7 @@ const MetricSchema = z.object({
 
 // Rewrites an existing recipe's amounts in metric. Keeps the ingredient order, so swaps still line up.
 export async function convertToMetric(
-  apiKey: string,
+  ai: AI,
   recipe: { title: string; ingredients: string[]; steps: string[]; notes: string | null; swaps?: Swap[] },
 ): Promise<{ ingredients: string[]; steps: string[]; notes: string | null; swaps?: Swap[] }> {
   const swaps = recipe.swaps ?? [];
@@ -206,14 +224,14 @@ export async function convertToMetric(
     swapGroups: swaps.map((s) => s.alternatives.map((a) => a.name)),
   });
   const out = await generate(
-    apiKey,
+    ai,
     `You convert a recipe to metric units without changing anything else: same ingredients in the same order, ` +
       `same steps, same wording apart from the units. Leave lines that are already metric or counted as they are.\n${METRIC_RULES}`,
     [{ text }],
     MetricSchema,
   );
   if (out.ingredients.length !== recipe.ingredients.length) {
-    throw new RecipeError('Gemini changed the ingredient list while converting. Try again.');
+    throw new RecipeError(`${PROVIDER_NAME[ai.provider]} changed the ingredient list while converting. Try again.`);
   }
   const converted = swaps.map((s, i) => ({
     ...s,
@@ -239,13 +257,13 @@ const ShoppingSchema = z.object({
 
 // Turns ingredient lines into shopping items with a plain name, so the same thing from different recipes
 // can be added together. `knownNames` are the names already on the list, to reuse for the same thing.
-export async function shoppingItems(apiKey: string, lines: string[], knownNames: string[]): Promise<ParsedLine[]> {
+export async function shoppingItems(ai: AI, lines: string[], knownNames: string[]): Promise<ParsedLine[]> {
   const text = [
     `Ingredient lines (numbered from 0):\n${lines.map((l, i) => `${i}. ${l}`).join('\n')}`,
     `Names already on the shopping list: ${knownNames.length ? knownNames.join('; ') : '(none)'}`,
   ].join('\n\n');
   const out = await generate(
-    apiKey,
+    ai,
     [
       'You turn recipe ingredient lines into shopping list items. Return exactly one item per line, in the same order.',
       'name: what to buy, lowercase, plural where natural ("chicken thighs", "red onions", "garlic", "plain flour"). ' +
@@ -260,7 +278,7 @@ export async function shoppingItems(apiKey: string, lines: string[], knownNames:
     [{ text }],
     ShoppingSchema,
   );
-  if (out.items.length !== lines.length) throw new RecipeError('Gemini returned a different number of items.');
+  if (out.items.length !== lines.length) throw new RecipeError('The AI returned a different number of items.');
   return out.items.map((item, i) => ({
     line: lines[i].trim(),
     name: item.name.trim().toLowerCase() || lines[i].trim(),
@@ -268,6 +286,14 @@ export async function shoppingItems(apiKey: string, lines: string[], knownNames:
     unit: item.amount != null ? item.unit : null,
     category: item.category,
   }));
+}
+
+// Roughly how many seconds apart the frames are.
+function frameSpacing(frames: Frame[]): number {
+  const times = frames.map((f) => f.timeMs ?? 0);
+  if (times.length < 2) return 1;
+  const gap = (times[times.length - 1] - times[0]) / (times.length - 1) / 1000;
+  return Math.max(1, Math.round(gap * 10) / 10);
 }
 
 // Drops swaps that point at an ingredient that doesn't exist, and merges repeats.
@@ -296,9 +322,104 @@ export const API = 'https://generativelanguage.googleapis.com/v1beta';
 // doesn't recognise it, the app asks which models the key can use and picks a Flash one.
 const PREFERRED_MODEL = 'gemini-flash-latest';
 const MAX_INLINE_CHARS = 14 * 1024 * 1024; // the whole request must stay under about 20 MB
+const MAX_CLAUDE_CHARS = 24 * 1024 * 1024; // Claude's request limit is 32 MB
 let model = PREFERRED_MODEL;
 
-async function generate<T extends z.ZodType>(apiKey: string, system: string, parts: Part[], schema: T): Promise<z.infer<T>> {
+type Effort = 'low' | 'medium';
+
+async function generate<T extends z.ZodType>(
+  ai: AI,
+  system: string,
+  parts: Part[],
+  schema: T,
+  effort: Effort = 'low',
+): Promise<z.infer<T>> {
+  return ai.provider === 'claude'
+    ? generateClaude(ai.key, system, parts, schema, effort)
+    : generateGemini(ai.key, system, parts, schema);
+}
+
+// Tries each AI in turn (the order chosen in Settings) until one works.
+export async function withEachAI<T>(ais: AI[], fn: (ai: AI) => Promise<T>): Promise<T> {
+  if (!ais.length) throw new RecipeError('Add an AI key in Settings first.');
+  let last: unknown;
+  for (const ai of ais) {
+    try {
+      return await fn(ai);
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last;
+}
+
+// ---------- Claude (Haiku) ----------
+
+async function generateClaude<T extends z.ZodType>(
+  apiKey: string,
+  system: string,
+  parts: Part[],
+  schema: T,
+  effort: Effort,
+): Promise<z.infer<T>> {
+  const content: Anthropic.ContentBlockParam[] = parts.map((p): Anthropic.ContentBlockParam => {
+    if ('text' in p) return { type: 'text', text: p.text };
+    if ('inlineData' in p) {
+      return {
+        type: 'image',
+        source: {
+          type: 'base64',
+          media_type: p.inlineData.mimeType as 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp',
+          data: p.inlineData.data,
+        },
+      };
+    }
+    throw new RecipeError("Claude can't take a video file.");
+  });
+  // Only the key from Settings (never a token from elsewhere), and a long timeout for videos with many frames.
+  const client = new Anthropic({ apiKey, authToken: null, timeout: 5 * 60 * 1000 });
+  let response;
+  try {
+    response = await withNetworkRetry(
+      () =>
+        client.messages.parse({
+          model: CLAUDE_MODEL,
+          max_tokens: 16000,
+          system,
+          messages: [{ role: 'user', content }],
+          output_config: { effort, format: zodOutputFormat(schema) },
+        }),
+      (e) => e instanceof Anthropic.APIConnectionError,
+    );
+  } catch (e) {
+    throw claudeError(e);
+  }
+  if (response.stop_reason === 'refusal') throw new RecipeError('Claude declined to process this post.');
+  if (response.stop_reason === 'max_tokens') throw new RecipeError('Claude ran out of room writing the recipe. Try again.');
+  if (response.parsed_output == null) throw new RecipeError('Claude did not return a recipe. Try again.');
+  return response.parsed_output as z.infer<T>;
+}
+
+function claudeError(e: unknown): RecipeError {
+  if (e instanceof RecipeError) return e;
+  if (e instanceof Anthropic.AuthenticationError) return new RecipeError('Your Claude API key was not accepted. Check it in Settings.');
+  if (e instanceof Anthropic.PermissionDeniedError) return new RecipeError("Your Claude API key isn't allowed to use Claude Haiku.");
+  if (e instanceof Anthropic.RateLimitError) return new RecipeError('Claude is getting too many requests. Try again in a minute.');
+  if (e instanceof Anthropic.APIConnectionError) {
+    return new RecipeError("Could not reach Claude. It'll try again when you next open the app.");
+  }
+  if (e instanceof Anthropic.InternalServerError) return new RecipeError('Claude is busy right now. Try again in a minute.');
+  if (e instanceof Anthropic.BadRequestError && /credit balance/i.test(e.message)) {
+    return new RecipeError('Your Claude credit has run out. Add more at platform.claude.com.');
+  }
+  if (e instanceof Anthropic.APIError) return new RecipeError(`Claude returned an error (${e.status}): ${e.message}`);
+  if (e instanceof Anthropic.AnthropicError) return new RecipeError('Claude returned a recipe the app could not read. Try again.');
+  return new RecipeError('Something went wrong asking Claude.');
+}
+
+// ---------- Gemini ----------
+
+async function generateGemini<T extends z.ZodType>(apiKey: string, system: string, parts: Part[], schema: T): Promise<z.infer<T>> {
   const body = JSON.stringify({
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts }],
@@ -356,12 +477,12 @@ export function setNetworkWaiter(fn: () => Promise<void>): void {
 const NETWORK_TRIES = 4;
 
 // Runs a request, and if the phone couldn't reach the server, waits (see above) and tries again.
-export async function withNetworkRetry<T>(fn: () => Promise<T>): Promise<T> {
+export async function withNetworkRetry<T>(fn: () => Promise<T>, isNetworkError: (e: unknown) => boolean = () => true): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await fn();
     } catch (e) {
-      if (attempt >= NETWORK_TRIES - 1) throw e;
+      if (attempt >= NETWORK_TRIES - 1 || !isNetworkError(e)) throw e;
       await waitForNetwork();
     }
   }

@@ -198,7 +198,7 @@ export function RecipeScreen({
             <View style={[styles.note, { backgroundColor: c.noteBg }]}>
               <Icon name="sparkles-outline" size={20} />
               <Body style={{ flex: 1, fontSize: 14, lineHeight: 20 }}>
-                The video didn't give every detail, so some amounts or steps are Gemini's best guess. Check them
+                The video didn't give every detail, so some amounts or steps are the AI's best guess. Check them
                 against the video.
               </Body>
             </View>
@@ -397,7 +397,7 @@ export function RecipeScreen({
           <SectionHeader title="From the video" />
           {recipe.watched && !recipe.transcript && !busy && (
             <Body muted style={{ marginTop: 8 }}>
-              Gemini watched and listened to the whole video, including any text on screen.
+              {recipe.transcriptNote ?? 'The AI watched the whole video, including any text on screen.'}
             </Body>
           )}
           {recipe.transcript ? (

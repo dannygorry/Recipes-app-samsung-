@@ -11,7 +11,16 @@ import { useTheme } from './src/theme';
 import { useIncomingShare } from 'expo-sharing';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, BackHandler, View } from 'react-native';
-import { convertToMetric, extractRecipe, RecipeError, setNetworkWaiter, shoppingItems, suggestSwaps } from './src/ai';
+import {
+  convertToMetric,
+  extractRecipe,
+  PROVIDER_NAME,
+  RecipeError,
+  setNetworkWaiter,
+  shoppingItems,
+  suggestSwaps,
+  withEachAI,
+} from './src/ai';
 import { fetchPostInfo, type InstagramLogin, type PostInfo } from './src/fetchPost';
 import { fetchInstagramWithLogin, InstagramLoginScreen, isInstagramConnected } from './src/instagram';
 import { HiddenPageBridge } from './src/pageBridge';
@@ -23,8 +32,10 @@ import {
   deleteQuietly,
   keepAsPhoto,
   listenErrorMessage,
+  listenToVideo,
   processVideo,
   stillAt,
+  watchVideo,
   type VideoFrame,
 } from './src/listen';
 import { deleteVideo as deleteGeminiVideo } from './src/geminiFiles';
@@ -34,7 +45,7 @@ import { ListScreen } from './src/screens/ListScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { ShoppingScreen } from './src/screens/ShoppingScreen';
-import { getApiKey } from './src/settings';
+import { getAIs, type AI } from './src/settings';
 import { EMPTY_FILTER, normalizeTags, tagCounts, type ListFilter } from './src/search';
 import {
   addFromRecipe,
@@ -55,6 +66,7 @@ type VideoMedia = {
   photoPost: boolean;
   gemini?: GeminiVideo;
   video?: { file: import('expo-file-system').File; durationMs: number };
+  watchFrames?: VideoFrame[]; // frames about a second apart, taken for Claude; deleted afterwards
 };
 
 // While the app is in the background Android may cut it off the internet; network retries wait until it's open.
@@ -146,67 +158,110 @@ export default function App() {
     setRecipes((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   }, []);
 
-  // Caption + the video (or its transcript and stills) -> Gemini -> recipe, keeping a still of the dish as the photo.
+  // Caption + the video -> AI -> recipe, keeping a still of the dish as the photo.
+  // Gemini gets the video file itself; Claude gets frames about a second apart plus what the phone heard.
+  // If the first AI fails (and Settings allows a backup), the next one is tried.
   const finishRecipe = useCallback(
     async (
       id: string,
       current: Recipe,
-      apiKey: string,
+      ais: AI[],
       text: string | undefined,
       author: string | undefined,
       media: VideoMedia,
     ) => {
-      const { transcript, frames, photoPost, gemini, video, extras } = media;
+      const { frames, photoPost, gemini, video, extras } = media;
       const hasExtras = !!(extras?.linkedRecipe || extras?.creatorComments.length);
-      if (!text && !transcript && !frames.length && !gemini && !hasExtras) {
+      if (!text && !media.transcript && !frames.length && !gemini && !video && !hasExtras) {
         updateRecipe(id, { status: 'needs-caption', progress: undefined });
         return;
       }
-      updateRecipe(id, { progress: gemini ? 'Gemini is writing the recipe…' : 'Writing the recipe…' });
       const existingTags = tagCounts(recipesRef.current).map((t) => t.tag);
-      const toBase64 = () =>
+      const toBase64 = (list: VideoFrame[]) =>
         Promise.all(
-          frames.map(async (f) => ({ base64: await f.file.base64(), timeMs: f.timeMs, mediaType: f.mediaType })),
+          list.map(async (f) => ({ base64: await f.file.base64(), timeMs: f.timeMs, mediaType: f.mediaType })),
         ).catch(() => []);
-      const ask = (withVideo: boolean, stills: Awaited<ReturnType<typeof toBase64>>) =>
-        extractRecipe(apiKey, {
-          url: current.url,
-          caption: text ?? null,
-          transcript: transcript || null,
-          author: author ?? null,
-          video: withVideo ? gemini : null,
-          frames: stills,
-          photoPost,
-          existingTags,
-          creatorComments: extras?.creatorComments,
-          linkedRecipe: extras?.linkedRecipe,
-        });
-      try {
-        let usedVideo = !!gemini;
-        let stills = gemini ? [] : await toBase64();
-        let result;
-        try {
-          result = await ask(usedVideo, stills);
-        } catch (e) {
-          if (!gemini || (e instanceof RecipeError && /doesn't look like a recipe/.test(e.message))) throw e;
-          // Watching the video failed (e.g. too long for the free tier): try again from the stills.
-          usedVideo = false;
-          stills = await toBase64();
-          result = await ask(false, stills);
+      const onStep = (step: string) => updateRecipe(id, { progress: step });
+
+      // What Claude needs from a video: frames through all of it, and what's said (if not heard yet).
+      const prepareForClaude = async () => {
+        if (!video || photoPost) return;
+        if (!media.watchFrames) media.watchFrames = await watchVideo(video, onStep);
+        if (media.transcript === undefined) {
+          const heard = await listenToVideo(video.file, onStep);
+          media.transcript = heard.transcript;
+          updateRecipe(id, { transcript: heard.transcript, transcriptNote: heard.transcriptNote });
         }
+      };
+
+      try {
+        let result;
+        let used: { ai: AI; frames: VideoFrame[]; video: boolean; watched: boolean } | null = null;
+        let lastError: unknown;
+        for (const ai of ais) {
+          const name = PROVIDER_NAME[ai.provider];
+          const ask = (stills: Awaited<ReturnType<typeof toBase64>>, opts: { video?: boolean; watched?: boolean }) =>
+            extractRecipe(ai, {
+              url: current.url,
+              caption: text ?? null,
+              transcript: media.transcript || null,
+              author: author ?? null,
+              video: opts.video ? gemini : null,
+              watchedFrames: opts.watched,
+              frames: stills,
+              photoPost,
+              existingTags,
+              creatorComments: extras?.creatorComments,
+              linkedRecipe: extras?.linkedRecipe,
+            });
+          try {
+            if (ai.provider === 'gemini' && gemini) {
+              onStep(`${name} is writing the recipe…`);
+              try {
+                result = await ask([], { video: true });
+                used = { ai, frames: [], video: true, watched: true };
+              } catch (e) {
+                if (e instanceof RecipeError && /doesn't look like a recipe/.test(e.message)) throw e;
+                // Watching the video failed (e.g. too long for the free tier): try again from the stills,
+                // with what the phone hears.
+                if (media.transcript === undefined && video) {
+                  const heard = await listenToVideo(video.file, onStep);
+                  media.transcript = heard.transcript;
+                  updateRecipe(id, { transcript: heard.transcript, transcriptNote: heard.transcriptNote });
+                }
+                onStep(`${name} is writing the recipe…`);
+                result = await ask(await toBase64(frames), {});
+                used = { ai, frames, video: false, watched: false };
+              }
+            } else {
+              if (ai.provider === 'claude') await prepareForClaude();
+              const watched = ai.provider === 'claude' && !!media.watchFrames?.length;
+              const list = watched ? media.watchFrames! : frames;
+              onStep(`${name} is writing the recipe…`);
+              result = await ask(await toBase64(list), { watched });
+              used = { ai, frames: list, video: false, watched };
+            }
+            break;
+          } catch (e) {
+            if (e instanceof RecipeError && /doesn't look like a recipe/.test(e.message)) throw e;
+            lastError = e;
+          }
+        }
+        if (!result || !used) throw lastError ?? new RecipeError('Add an AI key in Settings first.');
+
         const { isRecipe: _ignored, photoFrame, photoTimeSec, tags: suggestedTags, ...recipe } = result;
         const latest = recipesRef.current.find((r) => r.id === id);
         const tags = latest?.tagsEdited ? latest.tags : normalizeTags(suggestedTags).slice(0, 6);
 
-        // The recipe's photo: the moment Gemini picked in the video, or the still / photo it picked.
+        // The recipe's photo: the moment Gemini picked in the video, or the frame / photo the AI picked.
         let photoUri = latest?.photoUri;
         let pick: VideoFrame | undefined;
         const extra: VideoFrame[] = [];
-        if (usedVideo && photoTimeSec != null && video) {
+        if (used.video && photoTimeSec != null && video) {
           const still = await stillAt(video.file, photoTimeSec * 1000, video.durationMs);
           if (still) extra.push((pick = still));
-        } else if (photoFrame != null && stills.length === frames.length) {
-          pick = frames[photoFrame];
+        } else if (photoFrame != null) {
+          pick = used.frames[photoFrame];
         }
         if (pick) {
           try {
@@ -218,14 +273,23 @@ export default function App() {
           }
         }
         deleteQuietly(...extra.map((f) => f.file));
+        const name = PROVIDER_NAME[used.ai.provider];
         updateRecipe(id, {
           status: 'ready',
           recipe,
           tags,
           photoUri,
           metric: true,
-          watched: usedVideo || undefined,
-          ...(usedVideo ? { transcriptNote: 'Gemini watched and listened to the whole video.' } : {}),
+          watched: used.watched || undefined,
+          ...(used.video
+            ? { transcriptNote: `${name} watched and listened to the whole video.` }
+            : used.watched
+              ? {
+                  transcriptNote: media.transcript
+                    ? `${name} watched the video frame by frame, with what the phone heard being said.`
+                    : `${name} watched the video frame by frame.`,
+                }
+              : {}),
           sourceLink: extras?.linkedRecipe?.url,
           progress: undefined,
         });
@@ -266,11 +330,12 @@ export default function App() {
         }
       }
 
-      const apiKey = await getApiKey();
-      if (!apiKey) {
+      const ais = await getAIs();
+      if (!ais.length) {
         updateRecipe(id, { status: 'needs-key', progress: undefined });
         return;
       }
+      const geminiKey = ais.find((a) => a.provider === 'gemini')?.key;
 
       // Get the video (or a photo post's pictures). Gemini watches the video itself when it can;
       // a transcript from the phone is only reused when that wasn't possible.
@@ -299,7 +364,7 @@ export default function App() {
                   return { url: post?.videoUrl ?? null, note: post?.note };
                 }
               : undefined,
-            apiKey,
+            { geminiKey, forClaude: ais.some((a) => a.provider === 'claude') },
           );
           Object.assign(media, {
             transcript: result.transcript,
@@ -319,11 +384,15 @@ export default function App() {
       }
       media.extras = await extrasPromise;
       try {
-        await finishRecipe(id, current, apiKey, text, author, media);
+        await finishRecipe(id, current, ais, text, author, media);
       } finally {
         // The video is gone from the phone and from Google once the recipe is made.
-        deleteQuietly(...media.frames.map((f) => f.file), ...(media.video ? [media.video.file] : []));
-        if (media.gemini) deleteGeminiVideo(apiKey, media.gemini.name);
+        deleteQuietly(
+          ...media.frames.map((f) => f.file),
+          ...(media.watchFrames ?? []).map((f) => f.file),
+          ...(media.video ? [media.video.file] : []),
+        );
+        if (media.gemini && geminiKey) deleteGeminiVideo(geminiKey, media.gemini.name);
       }
     },
     [updateRecipe, finishRecipe],
@@ -415,12 +484,12 @@ export default function App() {
     if (converting.current) return;
     converting.current = true;
     try {
-      const apiKey = await getApiKey();
-      if (!apiKey) return;
+      const ais = await getAIs();
+      if (!ais.length) return;
       const old = recipesRef.current.filter((r) => r.status === 'ready' && r.recipe && !r.metric);
       for (const r of old) {
         try {
-          const converted = await convertToMetric(apiKey, r.recipe!);
+          const converted = await withEachAI(ais, (ai) => convertToMetric(ai, r.recipe!));
           setRecipes((prev) =>
             prev.map((x) =>
               // Skip if it was remade meanwhile.
@@ -454,9 +523,7 @@ export default function App() {
     async (id: string) => {
       const r = recipesRef.current.find((x) => x.id === id)?.recipe;
       if (!r) return [];
-      const apiKey = await getApiKey();
-      if (!apiKey) throw new RecipeError('Add your free Gemini API key in Settings first.');
-      const swaps = await suggestSwaps(apiKey, r);
+      const swaps = await withEachAI(await getAIs(), (ai) => suggestSwaps(ai, r));
       setRecipes((prev) =>
         prev.map((x) =>
           // Only if the recipe wasn't remade in the meantime.
@@ -526,10 +593,8 @@ export default function App() {
               // Without it (no key, no connection) the phone reads the amounts itself.
               let parsed;
               try {
-                const apiKey = await getApiKey();
-                if (!apiKey) throw new Error('no key');
                 const known = [...new Set(shoppingRef.current.map((i) => i.name))];
-                parsed = await shoppingItems(apiKey, fresh, known);
+                parsed = await withEachAI(await getAIs(), (ai) => shoppingItems(ai, fresh, known));
               } catch {
                 parsed = fresh.map(parseLineLocally);
               }

@@ -37,6 +37,17 @@ class AudioExtractModule : Module() {
       )
     }
 
+    // The same, taking the exact frame at each moment: for frames close together, like one every second.
+    AsyncFunction("extractExactFramesAsync") { inputUri: String, outputDirUri: String, fractions: List<Double>, maxSize: Int ->
+      val input = File(Uri.parse(inputUri).path ?: inputUri)
+      val outputDir = File(Uri.parse(outputDirUri).path ?: outputDirUri)
+      val (durationMs, frames) = FrameExtractor.extract(input, outputDir, fractions, maxSize, exact = true)
+      mapOf(
+        "durationMs" to durationMs,
+        "frames" to frames.map { mapOf("uri" to Uri.fromFile(it.file).toString(), "timeMs" to it.timeMs) },
+      )
+    }
+
     // Names of the cookies the app's browser holds for a site (including ones pages can't read),
     // used to tell whether the user is logged in to Instagram.
     Function("cookieNames") { url: String ->

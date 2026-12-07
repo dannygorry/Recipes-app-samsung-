@@ -10,8 +10,15 @@ object FrameExtractor {
   data class Frame(val file: File, val timeMs: Long)
 
   // Saves JPEG stills at the given fractions of the video's length (0.0-1.0),
-  // scaled so the longest side is at most `maxSize` pixels.
-  fun extract(input: File, outputDir: File, fractions: List<Double>, maxSize: Int): Pair<Long, List<Frame>> {
+  // scaled so the longest side is at most `maxSize` pixels. `exact` takes the exact frame at each moment
+  // (slower) instead of the nearest keyframe, so stills close together aren't repeats.
+  fun extract(
+    input: File,
+    outputDir: File,
+    fractions: List<Double>,
+    maxSize: Int,
+    exact: Boolean = false,
+  ): Pair<Long, List<Frame>> {
     val retriever = MediaMetadataRetriever()
     try {
       retriever.setDataSource(input.absolutePath)
@@ -23,7 +30,7 @@ object FrameExtractor {
       val frames = mutableListOf<Frame>()
       fractions.forEachIndexed { i, fraction ->
         val timeMs = (durationMs * fraction.coerceIn(0.0, 1.0)).toLong().coerceAtMost(durationMs - 1)
-        val bitmap = frameAt(retriever, timeMs * 1000, maxSize) ?: return@forEachIndexed
+        val bitmap = frameAt(retriever, timeMs * 1000, maxSize, exact) ?: return@forEachIndexed
         val file = File(outputDir, "frame-$stamp-$i.jpg")
         FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 82, it) }
         bitmap.recycle()
@@ -35,8 +42,8 @@ object FrameExtractor {
     }
   }
 
-  private fun frameAt(retriever: MediaMetadataRetriever, timeUs: Long, maxSize: Int): Bitmap? {
-    val option = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+  private fun frameAt(retriever: MediaMetadataRetriever, timeUs: Long, maxSize: Int, exact: Boolean): Bitmap? {
+    val option = if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
       return retriever.getScaledFrameAtTime(timeUs, option, maxSize, maxSize)
     }

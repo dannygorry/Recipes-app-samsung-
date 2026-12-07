@@ -31,11 +31,13 @@ export function canListen(): boolean {
 }
 
 // Throws only if the video can't be downloaded; other failures are reported in the result.
+// `geminiKey`: send the whole video to Gemini. `forClaude`: keep the video, so frames about a second apart can
+// be taken from it for Claude (see watchVideo), which can't take video files.
 export async function processVideo(
   url: string,
   onStep: (step: string) => void,
   findVideo?: () => Promise<{ url: string | null; note?: string }>,
-  apiKey?: string | null,
+  opts: { geminiKey?: string | null; forClaude?: boolean } = {},
 ): Promise<VideoResult> {
   if (!canListen() || !AudioExtract) {
     throw new TranscribeError('Listening to videos needs the installed app (not Expo Go) on Android.');
@@ -55,7 +57,6 @@ export async function processVideo(
     };
   }
   const video = await downloadVideo(media);
-  const wav = new File(Paths.cache, `audio-${Date.now()}.wav`);
   const result: VideoResult = { kind: 'video', frames: [] };
   let keepVideo = false;
   try {
@@ -67,45 +68,84 @@ export async function processVideo(
     } catch {
       // No stills: the recipe keeps the post's thumbnail.
     }
+    const keep = () => {
+      result.video = { file: video, durationMs };
+      keepVideo = true;
+    };
 
     // Best: Gemini watches and listens to the whole video, including any text on screen.
-    if (apiKey) {
+    if (opts.geminiKey) {
       try {
         // Loaded here so the rest of the app (and its tests) don't need the upload module.
         const { uploadVideo } = require('./geminiFiles') as typeof import('./geminiFiles');
-        result.gemini = await uploadVideo(apiKey, video, onStep);
-        result.video = { file: video, durationMs };
-        keepVideo = true;
-        return result;
+        result.gemini = await uploadVideo(opts.geminiKey, video, onStep);
+        keep();
+        return result; // listened to on the phone later only if Claude is needed after all
       } catch {
         // Fall back to listening on the phone.
       }
     }
+    if (opts.forClaude && durationMs) keep();
+    Object.assign(result, await listenToVideo(video, onStep));
+    return result;
+  } finally {
+    if (!keepVideo) deleteQuietly(video);
+  }
+}
 
+// What's said in the video, using the phone's own speech recognition.
+export async function listenToVideo(
+  video: File,
+  onStep: (step: string) => void,
+): Promise<{ transcript?: string; transcriptNote?: string }> {
+  if (!AudioExtract) return { transcriptNote: "Couldn't read the video's audio." };
+  const wav = new File(Paths.cache, `audio-${Date.now()}.wav`);
+  try {
     onStep('Getting the audio…');
     let extracted;
     try {
       extracted = await AudioExtract.extractWavAsync(video.uri, wav.uri, MAX_SECONDS);
     } catch (e) {
-      result.transcriptNote = /no audio track/i.test(String(e))
-        ? 'This video has no sound.'
-        : "Couldn't read the video's audio.";
-      return result;
+      return {
+        transcriptNote: /no audio track/i.test(String(e)) ? 'This video has no sound.' : "Couldn't read the video's audio.",
+      };
     }
-
     onStep('Listening to the video…');
     try {
       // Loaded here, not at the top, so the app still starts where the speech module is missing.
       const { transcribeWav } = require('./transcribe') as typeof import('./transcribe');
-      result.transcript = await transcribeWav(extracted.uri, extracted.durationMs);
-      if (!result.transcript) result.transcriptNote = 'No speech in this video.';
+      const transcript = await transcribeWav(extracted.uri, extracted.durationMs);
+      return transcript ? { transcript } : { transcript: '', transcriptNote: 'No speech in this video.' };
     } catch (e) {
-      result.transcriptNote = listenErrorMessage(e);
+      return { transcriptNote: listenErrorMessage(e) };
     }
-    return result;
   } finally {
     deleteQuietly(wav);
-    if (!keepVideo) deleteQuietly(video);
+  }
+}
+
+// For Claude, which can't take video files: frames about one a second through the whole video (at most 60),
+// so it can follow everything that's shown and read every bit of text on screen.
+export const MAX_WATCH_FRAMES = 60;
+export async function watchVideo(
+  video: { file: File; durationMs: number },
+  onStep: (step: string) => void,
+): Promise<VideoFrame[]> {
+  if (!AudioExtract || !video.durationMs) return [];
+  const count = Math.min(Math.max(Math.round(video.durationMs / 1000), FRAME_POSITIONS.length), MAX_WATCH_FRAMES);
+  const fractions = Array.from({ length: count }, (_, i) => (i + 0.5) / count);
+  onStep(`Watching the video (${count} frames)…`);
+  try {
+    let out;
+    try {
+      out = await AudioExtract.extractExactFramesAsync(video.file.uri, Paths.cache.uri, fractions, FRAME_SIZE);
+    } catch {
+      // Older app builds only have the faster (nearest keyframe) version.
+      out = await AudioExtract.extractFramesAsync(video.file.uri, Paths.cache.uri, fractions, FRAME_SIZE);
+    }
+    return out.frames.map((f) => ({ file: new File(f.uri), timeMs: f.timeMs, mediaType: 'image/jpeg' }));
+  } catch {
+    return [];
   }
 }
 

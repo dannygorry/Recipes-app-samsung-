@@ -12,6 +12,12 @@ type AudioExtractModule = {
     fractions: number[],
     maxSize: number,
   ): Promise<{ durationMs: number; frames: { uri: string; timeMs: number }[] }>;
+  extractExactFramesAsync(
+    inputUri: string,
+    outputDirUri: string,
+    fractions: number[],
+    maxSize: number,
+  ): Promise<{ durationMs: number; frames: { uri: string; timeMs: number }[] }>;
   cookieNames(url: string): string[];
   clearCookiesAsync(): Promise<boolean>;
 };

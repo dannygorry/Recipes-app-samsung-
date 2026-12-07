@@ -16,7 +16,7 @@ A personal phone app that turns TikTok and Instagram Reels links into a recipe b
 - [x] Appear in Android's Share menu so you can send links straight from TikTok / Instagram
 - [x] Save recipes on the phone so they survive restarts
 - [x] Get the caption and thumbnail from a link
-- [x] Turn the caption into a structured recipe with Gemini
+- [x] Turn the post into a structured recipe with Gemini (free) or Claude Haiku (paid)
 - [x] Recipe screen: ingredients, steps, notes, and a box to paste the recipe text when the caption is missing
 - [x] Listen to the video on the phone and use what's said, alongside the caption
 - [x] Search by ingredient and tags
@@ -50,6 +50,8 @@ alone and the recipe screen says why. Listening only works in the installed app,
   Gemini watches and listens to the whole thing, including on-screen text, along with the caption. It also
   picks the moment that best shows the finished dish, which becomes the recipe's photo. The video is deleted
   from the phone and from Google afterwards.
+  With Claude Haiku chosen instead, Claude goes through a frame from every second of the video plus what the
+  phone heard (see "Which AI writes the recipes" below).
 - TikTok photo slideshows: Gemini reads every picture (up to 20) and the caption. TikTok often leaves
   slideshows out of the page the app downloads, so then the app opens the post in a hidden in-app browser
   (as TikTok's computer website) and reads the pictures and caption from there.
@@ -101,18 +103,27 @@ Neither route is an official Instagram API, so they may break when Instagram cha
 - Tap the swap button next to an ingredient and pick one. The recipe shows it instead, and the shopping list gets the swap.
 - Recipes made before swaps existed have a **Find ingredient swaps** button.
 
-## Gemini API key (free)
+## Which AI writes the recipes
 
-Recipes are written by Google's Gemini (the "latest Flash" model) on its free tier. Sign in to
-[Google AI Studio](https://aistudio.google.com/apikey) with a Google account, create an API key, and
-paste it in the app's **Settings**. No card is needed. The key is kept in Android's encrypted storage
-and only sent to Google. Each recipe is one request.
+Choose in **Settings → Who writes the recipes**:
 
-On the free tier there's a daily limit on requests, and Google may use what's sent (captions,
-transcripts, stills) to improve its products. If Google stops recognising the model name the app uses,
-the app asks which models the key can use and picks the newest Flash model.
+- **Gemini** (free): Google's Gemini ("latest Flash" model) on its free tier. It gets the whole video file and
+  watches and listens to all of it. Get a key at [Google AI Studio](https://aistudio.google.com/apikey); no card
+  needed. There's a daily limit, and on the free tier Google may use what's sent to improve its products.
+- **Claude Haiku** (paid, `claude-haiku-5-5`, roughly half a US cent per recipe): Anthropic's API can't take video
+  or audio files, so the app gives Claude the closest equivalent: a frame from about every second of the video
+  (up to 60, exact frames rather than the nearest keyframe, labelled with their times) plus a transcript made by
+  the phone's speech recognition. Claude goes through the frames in order, reading all on-screen text. Get a key
+  at the [Claude Console](https://platform.claude.com/settings/keys) after adding some credit; a Claude.ai
+  subscription doesn't include API use.
+- **Gemini, then Claude**: Gemini first for free; if it fails or hits its daily limit, Claude Haiku makes the
+  recipe instead (the app then takes the frames and transcript it needs from the video it already has).
 
-If the phone can't reach Gemini (Android often cuts the internet for apps in the background), the app
+Swaps, metric conversion and shopping-list tidying use the same choice. Keys are kept in Android's encrypted
+storage and only sent to their own company. Claude is called through Anthropic's official TypeScript SDK with
+structured outputs, so its answers always match the recipe format.
+
+If the phone can't reach the AI (Android often cuts the internet for apps in the background), the app
 waits until it's open again and retries, and any recipe that still failed is retried every time you come
 back to the app. On Samsung phones, setting **Settings → Apps → Recipe Reels → Battery** to
 **Unrestricted** lets recipes finish while you're in another app.
