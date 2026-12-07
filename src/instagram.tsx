@@ -190,7 +190,7 @@ export function InstagramLoginScreen({ onDone }: { onDone: (connected: boolean) 
             if (e.nativeEvent.data === 'logged-in') markConnected();
           }}
           // Keep everything in this page: don't try to open the Instagram app or new windows.
-            // Every link goes through the check below. (Otherwise the library hands links that aren't web pages,
+          // Every link goes through the check below. (Otherwise the library hands links that aren't web pages,
           // like "open the app" links, to Android, which opens the Instagram app.)
           originWhitelist={['*']}
           onShouldStartLoadWithRequest={(req) => /^https?:/i.test(req.url)}
