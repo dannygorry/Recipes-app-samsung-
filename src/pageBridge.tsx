@@ -73,6 +73,9 @@ export function HiddenPageBridge() {
         injectedJavaScript={current.script}
         onMessage={(e: WebViewMessageEvent) => finish(() => current.resolve(e.nativeEvent.data))}
         onError={() => finish(() => current.reject(new Error("Couldn't load the page.")))}
+        // Every link goes through the check below. (Otherwise the library hands links that aren't web pages,
+        // like TikTok's "open the app" links, to Android, which opens the TikTok / Instagram app.)
+        originWhitelist={['*']}
         onShouldStartLoadWithRequest={(req) => /^https?:/i.test(req.url)}
         setSupportMultipleWindows={false}
         javaScriptEnabled
