@@ -1,10 +1,11 @@
 import { StatusBar } from 'expo-status-bar';
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Swap } from '../ai';
 import { canUseInstagramLogin, isInstagramConnected } from '../instagram';
+import { baseServings, countedWords, scaleIngredient, scaleServings, scaleStep } from '../scale';
 import { normalizeTag } from '../search';
 import type { Recipe } from '../storage';
 import { fonts, radius, useTheme } from '../theme';
@@ -40,6 +41,9 @@ type Props = {
   onOpenShopping: () => void;
   onFindSwaps: () => Promise<Swap[]>;
   onConnectInstagram: () => void;
+  scale: number; // 1 = as in the video
+  onScaleChange: (scale: number) => void;
+  onCook: () => void;
 };
 
 export function RecipeScreen({
@@ -57,6 +61,9 @@ export function RecipeScreen({
   onOpenShopping,
   onFindSwaps,
   onConnectInstagram,
+  scale,
+  onScaleChange,
+  onCook,
 }: Props) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -83,7 +90,7 @@ export function RecipeScreen({
 
   function addToList() {
     const lines = (recipe.recipe?.ingredients ?? [])
-      .map((line, i) => (checked.has(i) ? null : chosen[i] ?? line))
+      .map((line, i) => (checked.has(i) ? null : scaleIngredient(chosen[i] ?? line, scale)))
       .filter((x): x is string => x !== null);
     tap();
     setAdding(true);
@@ -108,6 +115,8 @@ export function RecipeScreen({
   useEffect(() => setChecked(new Set()), [recipe.id]);
 
   const r = recipe.recipe;
+  const base = baseServings(r?.servings);
+  const counted = useMemo(() => countedWords(r?.ingredients ?? []), [r?.ingredients]);
   const busy = recipe.status === 'processing';
   const status = statusLabel(recipe);
   const heroHeight = Math.round(height * 0.52);
@@ -157,10 +166,16 @@ export function RecipeScreen({
             <View style={[styles.stats, { borderColor: c.border, backgroundColor: c.surface }]}>
               <Stat label="Time" value={r.totalTime ?? '—'} />
               <View style={[styles.divider, { backgroundColor: c.border }]} />
-              <Stat label="Serves" value={r.servings ?? '—'} />
+              <Stat label="Serves" value={r.servings ? scaleServings(r.servings, scale) : scale === 1 ? '—' : `×${scale}`} />
               <View style={[styles.divider, { backgroundColor: c.border }]} />
               <Stat label="Items" value={String(r.ingredients.length)} />
             </View>
+          )}
+          {r && recipe.status === 'ready' && (
+            <>
+              <Servings base={base} scale={scale} onChange={onScaleChange} />
+              <Button title="Start cooking" icon="flame-outline" onPress={onCook} style={{ marginTop: 14 }} />
+            </>
           )}
 
           {status && (
@@ -225,7 +240,7 @@ export function RecipeScreen({
               {r.ingredients.map((original, i) => {
                 const done = checked.has(i);
                 const swap = r.swaps?.find((x) => x.ingredient === i);
-                const item = chosen[i] ?? original;
+                const item = scaleIngredient(chosen[i] ?? original, scale);
                 const open = openSwap === i;
                 const part = r.sections?.find((s) => s.firstIngredient === i);
                 return (
@@ -370,7 +385,7 @@ export function RecipeScreen({
                   <Display size={44} style={{ color: c.textFaint, width: 58 }}>
                     {String(i + 1).padStart(2, '0')}
                   </Display>
-                  <Body style={{ flex: 1, paddingTop: 6 }}>{step}</Body>
+                  <Body style={{ flex: 1, paddingTop: 6 }}>{scaleStep(step, scale, counted)}</Body>
                 </View>
               ))}
 
@@ -642,6 +657,48 @@ function Tags({
   );
 }
 
+// More or fewer servings: every amount in the ingredients and the method follows.
+// When the recipe says how many it serves you pick a number of servings; otherwise a multiple (½×, 2×...).
+function Servings({ base, scale, onChange }: { base: number | null; scale: number; onChange: (scale: number) => void }) {
+  const { c } = useTheme();
+  const step = base ? 1 / base : 0.5;
+  const min = base ? 1 / base : 0.5;
+  const value = base ? `${+(base * scale).toFixed(1)}` : `×${+scale.toFixed(2)}`;
+  const set = (next: number) => {
+    tap();
+    onChange(Math.round(Math.max(min, Math.min(next, 20)) * 1000) / 1000);
+  };
+  return (
+    <View style={[styles.servings, { borderColor: c.border }]}>
+      <View style={{ flex: 1 }}>
+        <Label style={{ fontSize: 15 }}>{base ? 'Servings' : 'Amount'}</Label>
+        <Body muted style={{ fontSize: 13 }}>
+          {scale === 1 ? 'As in video' : `Scaled ×${+scale.toFixed(2)}`}
+        </Body>
+      </View>
+      {scale !== 1 && (
+        <Pressable onPress={() => set(1)} hitSlop={8} style={{ marginRight: 6 }}>
+          <Label muted>Reset</Label>
+        </Pressable>
+      )}
+      <Pressable
+        onPress={() => set(scale - step)}
+        disabled={scale <= min + 1e-9}
+        style={[styles.stepper, { borderColor: c.border, opacity: scale <= min + 1e-9 ? 0.35 : 1 }]}
+        accessibilityLabel="Fewer"
+      >
+        <Icon name="remove" size={20} />
+      </Pressable>
+      <Display size={30} style={{ fontFamily: fonts.displayUpright, minWidth: 48, textAlign: 'center' }}>
+        {value}
+      </Display>
+      <Pressable onPress={() => set(scale + step)} style={[styles.stepper, { borderColor: c.border }]} accessibilityLabel="More">
+        <Icon name="add" size={20} />
+      </Pressable>
+    </View>
+  );
+}
+
 function hostOf(url: string): string {
   try {
     return new URL(url).host.replace(/^www\./, '');
@@ -664,6 +721,15 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
+  servings: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  stepper: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
   partTitle: { fontSize: 13, letterSpacing: 1.2, textTransform: 'uppercase', marginTop: 22, marginBottom: 2 },
   heroText: { position: 'absolute', left: 20, right: 20 },
   topBar: {

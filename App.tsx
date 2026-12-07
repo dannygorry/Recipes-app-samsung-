@@ -43,6 +43,8 @@ import {
 import { deleteVideo as deleteGeminiVideo } from './src/geminiFiles';
 import type { GeminiVideo } from './src/ai';
 import { detectSource, extractUrl } from './src/links';
+import { autoBackup, makeBackup } from './src/backup';
+import { CookScreen } from './src/screens/CookScreen';
 import { ListScreen } from './src/screens/ListScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
@@ -95,6 +97,7 @@ type Screen =
   | { name: 'recipe'; id: string }
   | { name: 'settings' }
   | { name: 'shopping' }
+  | { name: 'cook'; id: string }
   | { name: 'instagram'; back: Screen };
 
 const instagramLogin: InstagramLogin = { connected: isInstagramConnected, fetch: fetchInstagramWithLogin };
@@ -140,6 +143,41 @@ export default function App() {
     if (loaded) saveRecipes(recipes).catch(() => setMessage({ text: 'Could not save.', isError: true }));
   }, [recipes, loaded]);
 
+  // Auto backup: once things settle after a change (and nothing is being made), the backup file in the chosen
+  // folder is brought up to date. Also when the app goes to the background, if a backup is due.
+  const backupDue = useRef(false);
+  const runBackup = useCallback(async () => {
+    if (!backupDue.current || recipesRef.current.some((r) => r.status === 'processing')) return;
+    backupDue.current = false;
+    try {
+      await autoBackup(() => makeBackup(recipesRef.current, shoppingRef.current));
+    } catch {
+      backupDue.current = true; // e.g. the folder was deleted; try again next time
+    }
+  }, []);
+  useEffect(() => {
+    if (!loaded) return;
+    backupDue.current = true;
+    const t = setTimeout(runBackup, 20000);
+    return () => clearTimeout(t);
+  }, [recipes, shopping, loaded, runBackup]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background') runBackup();
+    });
+    return () => sub.remove();
+  }, [runBackup]);
+
+  // Adds recipes and shopping items from a backup (only ones not already here).
+  const onRestore = useCallback(
+    (restored: Recipe[], items: ShoppingEntry[]) => {
+      recipesRef.current = [...recipesRef.current, ...restored].sort((a, b) => b.addedAt - a.addedAt);
+      setRecipes(recipesRef.current);
+      if (items.length) setShopping([...shoppingRef.current, ...items]);
+    },
+    [setShopping],
+  );
+
   // Messages disappear after a few seconds.
   useEffect(() => {
     if (!message) return;
@@ -150,7 +188,7 @@ export default function App() {
   // Android back button returns to the list.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (screen.name === 'list') return false;
+      if (screen.name === 'list' || screen.name === 'cook') return false; // cook mode asks first, itself
       setScreen(screen.name === 'instagram' ? screen.back : { name: 'list' });
       return true;
     });
@@ -562,6 +600,7 @@ export default function App() {
   }, [makeRecipe, convertOldRecipesToMetric]);
 
   const open = screen.name === 'recipe' ? recipes.find((r) => r.id === screen.id) : undefined;
+  const cooking = screen.name === 'cook' ? recipes.find((r) => r.id === screen.id && r.recipe) : undefined;
 
   // Asks Gemini for swaps for a recipe made before swaps existed, and keeps them.
   const findSwaps = useCallback(
@@ -604,11 +643,19 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <KeyboardProvider>
-        {screen.name === 'instagram' ? (
+        {cooking ? (
+          <CookScreen
+            recipe={cooking}
+            scale={cooking.scale ?? 1}
+            onClose={() => setScreen({ name: 'recipe', id: cooking.id })}
+          />
+        ) : screen.name === 'instagram' ? (
           <InstagramLoginScreen onDone={onInstagramDone} />
         ) : screen.name === 'settings' ? (
           <SettingsScreen
             onBack={toList}
+            getData={() => ({ recipes: recipesRef.current, shopping: shoppingRef.current })}
+            onRestore={onRestore}
             onKeySaved={retryWaitingForKey}
             onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'settings' } })}
           />
@@ -649,6 +696,9 @@ export default function App() {
             }}
             onOpenShopping={() => setScreen({ name: 'shopping' })}
             onFindSwaps={() => findSwaps(open.id)}
+            scale={open.scale ?? 1}
+            onScaleChange={(scale) => updateRecipe(open.id, { scale })}
+            onCook={() => setScreen({ name: 'cook', id: open.id })}
             onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'recipe', id: open.id } })}
             onBack={() => setScreen({ name: 'list' })}
             onMakeRecipe={(caption) => makeRecipe(open.id, { caption })}
@@ -686,7 +736,7 @@ export default function App() {
         )}
         <HiddenPageBridge />
         {/* The recipe page sets its own status bar, to match its photo header. */}
-        {!open && <StatusBar style={dark ? 'light' : 'dark'} />}
+        {!open && !cooking && <StatusBar style={dark ? 'light' : 'dark'} />}
       </KeyboardProvider>
     </SafeAreaProvider>
   );

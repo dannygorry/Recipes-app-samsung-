@@ -111,6 +111,30 @@ powder = 1 tbsp).
 - Open the list with the cart button on the home screen; the badge shows what's left to buy. Tick items off as you shop, add your own, clear ticked items, or send the list to someone with the share button.
 - The list is kept on the phone.
 
+## Servings
+
+The − / + on a recipe changes how many it serves (or, if the recipe doesn't say, makes it ½×, 2×…). Every amount
+in the ingredients and the method follows: 900 g becomes 1.35 kg, 2 tbsp becomes 3 tbsp, "the 3 eggs" in a step
+becomes "the 6 eggs". Times, oven temperatures and sizes never change. Adding to the shopping list uses the new
+amounts. The choice is remembered per recipe; Reset goes back to the video's amounts.
+
+## Cook mode
+
+Start cooking opens one step at a time in big text, with the screen kept on. The first page lists everything to
+get out, to tick off. Any time in a step ("simmer for 15 minutes", "25-30 minutes" uses the shorter) gets a Start
+timer button. Timers keep running as you move between steps, can be paused, and buzz when done. A phone alert is
+set too, so a timer goes off even if the phone locks or you leave the app (allow notifications when asked).
+
+## Backup
+
+Settings → Backup. Recipes live on the phone, so back them up:
+- **Back up now** makes one file with every recipe, its photo and the shopping list, and opens the share sheet:
+  pick Drive to keep it in Google Drive.
+- **Auto backup**: choose a folder on the phone once (e.g. Documents) and the backup file there is updated after
+  every change. It survives uninstalling the app, not losing the phone, so still save to Drive now and then.
+- **Restore from a backup** adds back any recipes from a backup file that aren't in the app. Nothing is replaced.
+API keys are never put in a backup; paste them again on a new phone.
+
 ## Ingredient swaps
 
 - Gemini suggests 1 to 3 swaps for ingredients you might not have (oils, butter, dairy, flours, sugars, herbs and so on), with a note on how the result changes, e.g. "3 tbsp olive oil: same result, a little lighter".
