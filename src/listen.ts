@@ -3,6 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 import { AudioExtract } from '../modules/audio-extract';
 import { TranscribeError } from './errors';
+import type { GeminiVideo } from './ai';
 import { downloadPhotos, downloadVideo, findMedia, VideoError } from './video';
 
 const MAX_SECONDS = 10 * 60;
@@ -15,6 +16,10 @@ export type VideoFrame = { file: File; timeMs?: number; mediaType: string };
 
 export type VideoResult = {
   kind: 'video' | 'photos';
+  // When Gemini got the whole video: its copy, plus the local file and length for taking the photo still.
+  // The caller deletes both once the recipe is made.
+  gemini?: GeminiVideo;
+  video?: { file: File; durationMs: number };
   transcript?: string; // '' when the video has no speech
   transcriptNote?: string; // why there's no transcript
   frames: VideoFrame[]; // cache files: the caller keeps one and deletes the rest
@@ -29,6 +34,7 @@ export async function processVideo(
   url: string,
   onStep: (step: string) => void,
   findVideo?: () => Promise<{ url: string | null; note?: string }>,
+  apiKey?: string | null,
 ): Promise<VideoResult> {
   if (!canListen() || !AudioExtract) {
     throw new TranscribeError('Listening to videos needs the installed app (not Expo Go) on Android.');
@@ -50,15 +56,33 @@ export async function processVideo(
   const video = await downloadVideo(media);
   const wav = new File(Paths.cache, `audio-${Date.now()}.wav`);
   const result: VideoResult = { kind: 'video', frames: [] };
+  let keepVideo = false;
   try {
-    onStep('Getting the audio…');
+    let durationMs = 0;
     try {
-      const { frames } = await AudioExtract.extractFramesAsync(video.uri, Paths.cache.uri, FRAME_POSITIONS, FRAME_SIZE);
-      result.frames = frames.map((f) => ({ file: new File(f.uri), timeMs: f.timeMs, mediaType: 'image/jpeg' }));
+      const out = await AudioExtract.extractFramesAsync(video.uri, Paths.cache.uri, FRAME_POSITIONS, FRAME_SIZE);
+      durationMs = out.durationMs;
+      result.frames = out.frames.map((f) => ({ file: new File(f.uri), timeMs: f.timeMs, mediaType: 'image/jpeg' }));
     } catch {
       // No stills: the recipe keeps the post's thumbnail.
     }
 
+    // Best: Gemini watches and listens to the whole video, including any text on screen.
+    if (apiKey) {
+      try {
+        // Loaded here so the rest of the app (and its tests) don't need the upload module.
+        const { uploadVideo } = require('./geminiFiles') as typeof import('./geminiFiles');
+        result.gemini = await uploadVideo(apiKey, video, onStep);
+        result.video = { file: video, durationMs };
+        result.transcriptNote = 'Gemini watched and listened to the whole video.';
+        keepVideo = true;
+        return result;
+      } catch {
+        // Fall back to listening on the phone.
+      }
+    }
+
+    onStep('Getting the audio…');
     let extracted;
     try {
       extracted = await AudioExtract.extractWavAsync(video.uri, wav.uri, MAX_SECONDS);
@@ -80,7 +104,20 @@ export async function processVideo(
     }
     return result;
   } finally {
-    deleteQuietly(video, wav);
+    deleteQuietly(wav);
+    if (!keepVideo) deleteQuietly(video);
+  }
+}
+
+// One still from the video at a moment in time, for the recipe's photo.
+export async function stillAt(video: File, timeMs: number, durationMs: number): Promise<VideoFrame | null> {
+  if (!AudioExtract || !durationMs) return null;
+  const fraction = Math.min(Math.max(timeMs / durationMs, 0), 0.999);
+  try {
+    const { frames } = await AudioExtract.extractFramesAsync(video.uri, Paths.cache.uri, [fraction], FRAME_SIZE);
+    return frames[0] ? { file: new File(frames[0].uri), timeMs: frames[0].timeMs, mediaType: 'image/jpeg' } : null;
+  } catch {
+    return null;
   }
 }
 

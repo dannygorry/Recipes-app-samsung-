@@ -44,6 +44,18 @@ transcript and caption and picks the one that shows the finished dish, which bec
 The transcript and caption both go to Gemini. If listening fails, the recipe is made from the caption
 alone and the recipe screen says why. Listening only works in the installed app, not in Expo Go.
 
+## Fully automatic, metric
+
+- Share a TikTok or Reel and the app does the rest: it downloads the video, sends it to Gemini (Files API), and
+  Gemini watches and listens to the whole thing, including on-screen text, along with the caption. It also
+  picks the moment that best shows the finished dish, which becomes the recipe's photo. The video is deleted
+  from the phone and from Google afterwards.
+- If the video can't be sent, the app falls back to on-device listening plus six stills.
+- Recipes that fail are retried automatically each time the app starts. Editing the post text by hand is
+  still possible, tucked away under "Something wrong?".
+- Every amount is metric: g / kg, ml / l, cm and °C (tsp and tbsp for small amounts). Recipes made before
+  this are converted once, in the background.
+
 ## Search and tags
 
 - Type a dish, or a list of ingredients separated by commas ("chicken, rice"). A recipe shows up only if it has all of them, and its card lists the matching ingredient lines.

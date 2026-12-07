@@ -63,6 +63,7 @@ export function RecipeScreen({
   const { height } = useWindowDimensions();
   const [caption, setCaption] = useState(recipe.caption ?? '');
   const [showTranscript, setShowTranscript] = useState(false);
+  const [showManual, setShowManual] = useState(false);
   const [checked, setChecked] = useState<Set<number>>(new Set());
   const [pastHero, setPastHero] = useState(false);
   const [openSwap, setOpenSwap] = useState<number | null>(null);
@@ -174,10 +175,15 @@ export function RecipeScreen({
                   <Label>Settings</Label>
                 </Pressable>
               )}
+              {(recipe.status === 'error' || recipe.status === 'needs-caption') && (
+                <Pressable onPress={onRelisten} hitSlop={8}>
+                  <Label>Try again</Label>
+                </Pressable>
+              )}
             </Card>
           )}
 
-          {recipe.source === 'Instagram' && !busy && (!recipe.caption || recipe.transcript === undefined) && (
+          {recipe.source === 'Instagram' && !busy && (!recipe.caption || (recipe.transcript === undefined && !recipe.watched)) && (
             <InstagramHelp hasCaption={!!recipe.caption} onConnect={onConnectInstagram} onRetry={onRelisten} />
           )}
 
@@ -372,6 +378,11 @@ export function RecipeScreen({
 
           {/* Source material */}
           <SectionHeader title="From the video" />
+          {recipe.watched && !recipe.transcript && !busy && (
+            <Body muted style={{ marginTop: 8 }}>
+              Gemini watched and listened to the whole video, including any text on screen.
+            </Body>
+          )}
           {recipe.transcript ? (
             <Pressable onPress={() => setShowTranscript((v) => !v)}>
               <Body muted style={{ fontStyle: 'italic', marginTop: 8 }} numberOfLines={showTranscript ? undefined : 4}>
@@ -379,46 +390,52 @@ export function RecipeScreen({
               </Body>
               <Label style={{ marginTop: 8 }}>{showTranscript ? 'Show less' : 'Show all'}</Label>
             </Pressable>
-          ) : (
+          ) : recipe.watched && !busy ? null : (
             <Body muted style={{ marginTop: 8 }}>
               {busy
-                ? 'Listening…'
+                ? 'Working on it…'
                 : recipe.transcriptNote ??
                   (canListen ? 'Not listened to yet.' : 'Listening to videos needs the installed app on Android.')}
             </Body>
           )}
           {canListen && !busy && (
             <Button
-              title={recipe.transcript ? 'Listen again' : 'Listen to the video'}
-              icon="mic-outline"
+              title={r ? 'Make it again from the video' : 'Try again'}
+              icon="refresh"
               variant="outline"
               onPress={onRelisten}
               style={{ marginTop: 16 }}
             />
           )}
 
-          <SectionHeader title="Post text" />
-          <Body muted style={{ marginTop: 8, marginBottom: 12, fontSize: 14, lineHeight: 20 }}>
-            {recipe.caption
-              ? 'The caption from the post. Edit it or add details, then remake the recipe.'
-              : "Couldn't read the caption. Paste it, or type the recipe from the video."}
-          </Body>
-          <TextInput
-            style={[styles.captionInput, { backgroundColor: c.surface, borderColor: c.border, color: c.text }]}
-            multiline
-            value={caption}
-            onChangeText={setCaption}
-            placeholder="Caption or recipe text"
-            placeholderTextColor={c.textFaint}
-            textAlignVertical="top"
-          />
-          <Button
-            title={r ? 'Remake recipe' : 'Make recipe'}
-            icon="flash"
-            onPress={() => onMakeRecipe(caption.trim())}
-            disabled={busy || !caption.trim()}
-            style={{ marginTop: 12 }}
-          />
+          {/* Only needed if the automatic route can't read a post. */}
+          <Pressable onPress={() => setShowManual((v) => !v)} style={styles.manualToggle} hitSlop={6}>
+            <Label muted>{showManual ? 'Hide post text' : 'Something wrong? Edit the post text'}</Label>
+            <Icon name={showManual ? 'chevron-up' : 'chevron-down'} size={16} color={c.textMuted} />
+          </Pressable>
+          {showManual && (
+            <>
+              <Body muted style={{ marginTop: 4, marginBottom: 12, fontSize: 14, lineHeight: 20 }}>
+                The caption from the post. Add or fix details, then remake the recipe.
+              </Body>
+              <TextInput
+                style={[styles.captionInput, { backgroundColor: c.surface, borderColor: c.border, color: c.text }]}
+                multiline
+                value={caption}
+                onChangeText={setCaption}
+                placeholder="Caption or recipe text"
+                placeholderTextColor={c.textFaint}
+                textAlignVertical="top"
+              />
+              <Button
+                title={r ? 'Remake recipe' : 'Make recipe'}
+                icon="flash"
+                onPress={() => onMakeRecipe(caption.trim())}
+                disabled={busy || !caption.trim()}
+                style={{ marginTop: 12 }}
+              />
+            </>
+          )}
 
           <Button
             title="Remove from book"
@@ -653,6 +670,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: 16,
   },
+  manualToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 32 },
   stat: { flex: 1, alignItems: 'center', paddingHorizontal: 8 },
   divider: { width: StyleSheet.hairlineWidth, marginVertical: 4 },
   statusCard: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 20 },

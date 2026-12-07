@@ -11,7 +11,7 @@ import { useTheme } from './src/theme';
 import { useIncomingShare } from 'expo-sharing';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, View } from 'react-native';
-import { extractRecipe, RecipeError, suggestSwaps } from './src/ai';
+import { convertToMetric, extractRecipe, RecipeError, suggestSwaps } from './src/ai';
 import { fetchPostInfo, type InstagramLogin, type PostInfo } from './src/fetchPost';
 import { fetchInstagramWithLogin, InstagramBridge, InstagramLoginScreen, isInstagramConnected } from './src/instagram';
 import {
@@ -22,8 +22,11 @@ import {
   keepAsPhoto,
   listenErrorMessage,
   processVideo,
+  stillAt,
   type VideoFrame,
 } from './src/listen';
+import { deleteVideo as deleteGeminiVideo } from './src/geminiFiles';
+import type { GeminiVideo } from './src/ai';
 import { detectSource, extractUrl } from './src/links';
 import { ListScreen } from './src/screens/ListScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
@@ -33,6 +36,14 @@ import { getApiKey } from './src/settings';
 import { EMPTY_FILTER, normalizeTags, tagCounts, type ListFilter } from './src/search';
 import { addFromRecipe, addOwnItem, loadShopping, saveShopping, type ShoppingItem } from './src/shopping';
 import { loadRecipes, saveRecipes, type Recipe } from './src/storage';
+
+type VideoMedia = {
+  transcript?: string;
+  frames: VideoFrame[];
+  photoPost: boolean;
+  gemini?: GeminiVideo;
+  video?: { file: import('expo-file-system').File; durationMs: number };
+};
 
 type Screen =
   | { name: 'list' }
@@ -105,62 +116,84 @@ export default function App() {
     setRecipes((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   }, []);
 
-  // Caption + transcript + stills -> Gemini -> recipe, keeping the still it picks as the photo.
+  // Caption + the video (or its transcript and stills) -> Gemini -> recipe, keeping a still of the dish as the photo.
   const finishRecipe = useCallback(
     async (
       id: string,
       current: Recipe,
+      apiKey: string,
       text: string | undefined,
       author: string | undefined,
-      transcript: string | undefined,
-      frames: VideoFrame[],
-      photoPost = false,
+      media: VideoMedia,
     ) => {
-      // A photo post's pictures can carry the whole recipe, even without a caption.
-      if (!text && !transcript && !(photoPost && frames.length)) {
+      const { transcript, frames, photoPost, gemini, video } = media;
+      if (!text && !transcript && !frames.length && !gemini) {
         updateRecipe(id, { status: 'needs-caption', progress: undefined });
         return;
       }
-
-      const apiKey = await getApiKey();
-      if (!apiKey) {
-        updateRecipe(id, { status: 'needs-key', progress: undefined });
-        return;
-      }
-      updateRecipe(id, { progress: 'Writing the recipe…' });
-      try {
-        const stills = await Promise.all(
+      updateRecipe(id, { progress: gemini ? 'Gemini is writing the recipe…' : 'Writing the recipe…' });
+      const existingTags = tagCounts(recipesRef.current).map((t) => t.tag);
+      const toBase64 = () =>
+        Promise.all(
           frames.map(async (f) => ({ base64: await f.file.base64(), timeMs: f.timeMs, mediaType: f.mediaType })),
         ).catch(() => []);
-        const existingTags = tagCounts(recipesRef.current).map((t) => t.tag);
-        const {
-          isRecipe: _ignored,
-          photoFrame,
-          tags: suggestedTags,
-          ...recipe
-        } = await extractRecipe(apiKey, {
+      const ask = (withVideo: boolean, stills: Awaited<ReturnType<typeof toBase64>>) =>
+        extractRecipe(apiKey, {
           url: current.url,
           caption: text ?? null,
           transcript: transcript || null,
           author: author ?? null,
+          video: withVideo ? gemini : null,
           frames: stills,
           photoPost,
           existingTags,
         });
+      try {
+        let usedVideo = !!gemini;
+        let stills = gemini ? [] : await toBase64();
+        let result;
+        try {
+          result = await ask(usedVideo, stills);
+        } catch (e) {
+          if (!gemini || (e instanceof RecipeError && /doesn't look like a recipe/.test(e.message))) throw e;
+          // Watching the video failed (e.g. too long for the free tier): try again from the stills.
+          usedVideo = false;
+          stills = await toBase64();
+          result = await ask(false, stills);
+        }
+        const { isRecipe: _ignored, photoFrame, photoTimeSec, tags: suggestedTags, ...recipe } = result;
         const latest = recipesRef.current.find((r) => r.id === id);
         const tags = latest?.tagsEdited ? latest.tags : normalizeTags(suggestedTags).slice(0, 6);
-        let photoUri = recipesRef.current.find((r) => r.id === id)?.photoUri;
-        const chosen = photoFrame != null && stills.length === frames.length ? frames[photoFrame] : undefined;
-        if (chosen) {
+
+        // The recipe's photo: the moment Gemini picked in the video, or the still / photo it picked.
+        let photoUri = latest?.photoUri;
+        let pick: VideoFrame | undefined;
+        const extra: VideoFrame[] = [];
+        if (usedVideo && photoTimeSec != null && video) {
+          const still = await stillAt(video.file, photoTimeSec * 1000, video.durationMs);
+          if (still) extra.push((pick = still));
+        } else if (photoFrame != null && stills.length === frames.length) {
+          pick = frames[photoFrame];
+        }
+        if (pick) {
           try {
-            const kept = await keepAsPhoto(chosen.file, id);
+            const kept = await keepAsPhoto(pick.file, id);
             deletePhoto(photoUri); // replace any earlier pick
             photoUri = kept;
           } catch {
             // Keep the previous picture.
           }
         }
-        updateRecipe(id, { status: 'ready', recipe, tags, photoUri, progress: undefined });
+        deleteQuietly(...extra.map((f) => f.file));
+        updateRecipe(id, {
+          status: 'ready',
+          recipe,
+          tags,
+          photoUri,
+          metric: true,
+          watched: usedVideo || undefined,
+          progress: undefined,
+        });
       } catch (e) {
         const msg = e instanceof RecipeError ? e.message : 'Something went wrong making this recipe.';
         updateRecipe(id, { status: 'error', error: msg, progress: undefined });
@@ -169,8 +202,8 @@ export default function App() {
     [updateRecipe],
   );
 
-  // Link -> caption + video transcript -> Gemini -> recipe.
-  // `caption` replaces the post text; `relisten` downloads and transcribes the video again.
+  // Link -> caption + video -> Gemini -> recipe, with no input needed.
+  // `caption` replaces the post text; `relisten` fetches the video again.
   const makeRecipe = useCallback(
     async (id: string, opts: { caption?: string; relisten?: boolean } = {}) => {
       const { caption, relisten } = opts;
@@ -198,14 +231,19 @@ export default function App() {
         }
       }
 
-      // Listen to the video and take stills from it, unless we already have its transcript.
-      let transcript = relisten ? undefined : current.transcript;
-      let frames: VideoFrame[] = [];
-      let photoPost = false;
-      // Photo posts have no transcript to reuse, so their photos are fetched every time.
-      if ((transcript === undefined || current.photoPost) && canListen()) {
+      const apiKey = await getApiKey();
+      if (!apiKey) {
+        updateRecipe(id, { status: 'needs-key', progress: undefined });
+        return;
+      }
+
+      // Get the video (or a photo post's pictures). Gemini watches the video itself when it can;
+      // a transcript from the phone is only reused when that wasn't possible.
+      const media: VideoMedia = { transcript: relisten ? undefined : current.transcript, frames: [], photoPost: false };
+      const reuseTranscript = media.transcript !== undefined && !current.photoPost && !current.watched;
+      if (!reuseTranscript && canListen()) {
         try {
-          const video = await processVideo(
+          const result = await processVideo(
             current.url,
             (step) => updateRecipe(id, { progress: step }),
             current.source === 'Instagram'
@@ -214,19 +252,30 @@ export default function App() {
                   return { url: post?.videoUrl ?? null, note: post?.note };
                 }
               : undefined,
+            apiKey,
           );
-          transcript = video.transcript;
-          frames = video.frames;
-          photoPost = video.kind === 'photos';
-          updateRecipe(id, { transcript, transcriptNote: video.transcriptNote, photoPost: photoPost || undefined });
+          Object.assign(media, {
+            transcript: result.transcript,
+            frames: result.frames,
+            photoPost: result.kind === 'photos',
+            gemini: result.gemini,
+            video: result.video,
+          });
+          updateRecipe(id, {
+            transcript: result.transcript,
+            transcriptNote: result.transcriptNote,
+            photoPost: media.photoPost || undefined,
+          });
         } catch (e) {
           updateRecipe(id, { transcriptNote: listenErrorMessage(e) });
         }
       }
       try {
-        await finishRecipe(id, current, text, author, transcript, frames, photoPost);
+        await finishRecipe(id, current, apiKey, text, author, media);
       } finally {
-        deleteQuietly(...frames.map((f) => f.file)); // the kept still was already copied
+        // The video is gone from the phone and from Google once the recipe is made.
+        deleteQuietly(...media.frames.map((f) => f.file), ...(media.video ? [media.video.file] : []));
+        if (media.gemini) deleteGeminiVideo(apiKey, media.gemini.name);
       }
     },
     [updateRecipe, finishRecipe],
@@ -281,13 +330,54 @@ export default function App() {
   useEffect(() => {
     if (!loaded || startedOld.current) return;
     startedOld.current = true;
-    recipesRef.current.filter((r) => !r.status).forEach((r) => makeRecipe(r.id));
+    // Also retry, once per app start, recipes that failed or got stuck, so nothing needs doing by hand.
+    const retry = recipesRef.current.filter(
+      (r) => !r.status || r.status === 'error' || r.status === 'needs-caption' || r.status === 'needs-key',
+    );
+    (async () => {
+      for (const r of retry) await makeRecipe(r.id, { relisten: true }); // one at a time, for the free tier's limits
+      await convertOldRecipesToMetric();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, makeRecipe]);
+
+  // Recipes made before the app went metric are rewritten in g / ml / °C, once each, in the background.
+  const converting = useRef(false);
+  const convertOldRecipesToMetric = useCallback(async () => {
+    if (converting.current) return;
+    converting.current = true;
+    try {
+      const apiKey = await getApiKey();
+      if (!apiKey) return;
+      const old = recipesRef.current.filter((r) => r.status === 'ready' && r.recipe && !r.metric);
+      for (const r of old) {
+        try {
+          const converted = await convertToMetric(apiKey, r.recipe!);
+          setRecipes((prev) =>
+            prev.map((x) =>
+              // Skip if it was remade meanwhile.
+              x.id === r.id && x.recipe === r.recipe && x.status === 'ready'
+                ? { ...x, metric: true, recipe: { ...x.recipe!, ...converted } }
+                : x,
+            ),
+          );
+        } catch {
+          // Try again next time the app starts.
+        }
+      }
+    } finally {
+      converting.current = false;
+    }
+  }, []);
 
   // After a key is added, make the recipes that were waiting for one.
   const retryWaitingForKey = useCallback(() => {
-    recipesRef.current.filter((r) => r.status === 'needs-key').forEach((r) => makeRecipe(r.id));
-  }, [makeRecipe]);
+    const waiting = recipesRef.current.filter((r) => r.status === 'needs-key');
+    (async () => {
+      for (const r of waiting) await makeRecipe(r.id);
+      await convertOldRecipesToMetric();
+    })();
+  }, [makeRecipe, convertOldRecipesToMetric]);
 
   const open = screen.name === 'recipe' ? recipes.find((r) => r.id === screen.id) : undefined;
 
@@ -319,7 +409,12 @@ export default function App() {
     if (screen.name === 'instagram') setScreen(screen.back);
     if (!connected) return;
     recipesRef.current
-      .filter((r) => r.source === 'Instagram' && r.status !== 'processing' && (!r.caption || r.transcript === undefined))
+      .filter(
+        (r) =>
+          r.source === 'Instagram' &&
+          r.status !== 'processing' &&
+          (!r.caption || (r.transcript === undefined && !r.watched)),
+      )
       .forEach((r) => makeRecipe(r.id, { relisten: true }));
   };
   const unticked = shopping.filter((i) => !i.checked).length;

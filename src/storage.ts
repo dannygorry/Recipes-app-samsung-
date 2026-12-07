@@ -20,8 +20,10 @@ export type Recipe = {
   tags?: string[]; // lowercase, e.g. "dinner", "italian", "chicken"
   tagsEdited?: boolean; // the user changed the tags, so remaking the recipe keeps them
   photoUri?: string; // still of the finished dish picked from the video, saved on the phone
+  metric?: boolean; // amounts are in metric (new recipes are; older ones get converted once)
+  watched?: boolean; // Gemini watched the whole video last time it was made
   photoPost?: boolean; // a TikTok slideshow: the recipe is read from its photos each time
-  recipe?: Omit<ExtractedRecipe, 'isRecipe' | 'photoFrame' | 'tags' | 'swaps'> & {
+  recipe?: Omit<ExtractedRecipe, 'isRecipe' | 'photoFrame' | 'photoTimeSec' | 'tags' | 'swaps'> & {
     swaps?: Swap[]; // missing on recipes made before swaps existed
   };
 };

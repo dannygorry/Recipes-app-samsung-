@@ -42,7 +42,7 @@ export function statusLabel(r: Recipe): string | null {
     case 'ready':
       return null;
     default:
-      return 'Needs the recipe text';
+      return r.source === 'Instagram' ? "Instagram hid this post. Connect Instagram in Settings" : "Couldn't read this post. Tap Try again";
   }
 }
 

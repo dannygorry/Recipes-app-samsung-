@@ -37,6 +37,10 @@ const RecipeSchema = z.object({
     .describe(
       'Number of the video still that best shows the finished dish, cooked and ready to eat. Null if no still clearly shows it.',
     ),
+  photoTimeSec: z
+    .number()
+    .nullable()
+    .describe('When you got the video: the second that best shows the finished dish. Null without a video, or if it never shows.'),
   filledGaps: z
     .boolean()
     .describe('True if you had to guess amounts, ingredients or steps that the text did not state.'),
@@ -49,8 +53,20 @@ const SWAP_GUIDE = `For swaps, suggest ingredients that give the same or a very 
 the same amount: for frying, oils with a similar smoke point; for baking, swaps that keep the texture. Say honestly
 in the note when the result changes (taste, texture, cooking time). Prefer ingredients found in an ordinary supermarket.`;
 
+// The cook uses metric only.
+const METRIC_RULES = `Units: the cook uses the metric system only. Give every amount in metric: grams (g) and kilograms (kg)
+for weights and solid ingredients measured by volume (butter, flour, sugar, rice, cheese and so on, converted to
+their weight), millilitres (ml) and litres (l) for liquids, centimetres (cm) for sizes, and degrees Celsius (°C)
+for oven and oil temperatures (add "fan" for fan ovens when the creator says so; a conventional oven at X °F is
+(X − 32) × 5/9 °C, rounded to the nearest 5). Never use cups, ounces, fluid ounces, pounds, quarts, pints, sticks
+of butter, inches or Fahrenheit. Teaspoons (tsp) and tablespoons (tbsp) are fine for small amounts of spices,
+sauces, oils and baking powder. Round converted amounts to sensible kitchen numbers (e.g. 1 cup of flour is
+about 125 g, 1 cup of sugar about 200 g, 1 cup of liquid 240 ml, 1 stick of butter 115 g, 1 lb 450 g, 1 oz 28 g).
+Counted items stay counted ("2 eggs", "1 onion"). Apply the same units in steps, notes and swaps.`;
+
 const SYSTEM = `You turn a cooking video post (TikTok or Instagram Reel) into a clean recipe card.
-You get the post's caption and, when available, an automatic transcript of what is said in the video.
+You get the post's caption and either the video itself (watch it and listen to it: what's said, what's shown,
+and any text on screen) or, when the video couldn't be sent, an automatic transcript of what is said in it.
 The caption may be short, full of hashtags and emojis, or written casually. The transcript comes from
 speech recognition, so expect misheard words (especially ingredient names and numbers), no speaker labels,
 and lyrics from background music; use common sense and the caption to correct them.
@@ -63,12 +79,16 @@ For tags, use one or two words each, like "dinner", "breakfast", "dessert", "ita
 Ignore hashtags, promotions and calls to follow or like.
 Keep the creator's amounts and steps when they are given. When the caption leaves things out, fill them in
 with sensible, standard amounts and steps for that dish, and set filledGaps to true so the cook knows to check.
-Write steps as short, clear instructions. Use the units the creator used.
+When you have the video, give photoTimeSec: the second where the finished dish (cooked, plated or served) is
+shown most clearly and attractively, for the recipe's photo. Prefer a still moment without big text over it.
+Write steps as short, clear instructions.
+${METRIC_RULES}
 ${SWAP_GUIDE}`;
 
 export class RecipeError extends Error {}
 
 type Frame = { base64: string; timeMs?: number; mediaType: string };
+export type GeminiVideo = { name: string; uri: string; mimeType: string };
 
 export async function extractRecipe(
   apiKey: string,
@@ -79,6 +99,7 @@ export async function extractRecipe(
     author: string | null;
     frames?: Frame[];
     photoPost?: boolean; // the frames are a slideshow's photos, not stills from a video
+    video?: GeminiVideo | null; // the whole video, uploaded to Gemini
     existingTags?: string[];
   },
 ): Promise<ExtractedRecipe> {
@@ -91,6 +112,7 @@ export async function extractRecipe(
     frames.push(f);
   }
   const parts: Part[] = [
+    ...(post.video ? [{ fileData: { mimeType: post.video.mimeType, fileUri: post.video.uri } }] : []),
     ...frames.flatMap((f, i): Part[] => [
       { text: post.photoPost ? `Photo ${i} of the post:` : `Still ${i} (at ${Math.round((f.timeMs ?? 0) / 1000)}s):` },
       { inlineData: { mimeType: f.mediaType, data: f.base64 } },
@@ -105,9 +127,11 @@ export async function extractRecipe(
           ? `This is a photo post (a slideshow of ${frames.length} photos, numbered from 0), not a video. ` +
             'The recipe is often written on the photos: read the text on every photo. ' +
             'For photoFrame, pick the photo that best shows the finished dish.'
-          : frames.length
-            ? `Stills: ${frames.length}, numbered from 0.`
-            : 'No stills.',
+          : post.video
+            ? 'The video is attached: watch and listen to all of it.'
+            : frames.length
+              ? `Stills: ${frames.length}, numbered from 0.`
+              : 'No stills.',
         `Tags already in the cook's book: ${post.existingTags?.length ? post.existingTags.join(', ') : '(none yet)'}`,
       ].join('\n\n'),
     },
@@ -115,7 +139,8 @@ export async function extractRecipe(
   const out = await generate(apiKey, SYSTEM, parts, RecipeSchema);
   if (!out.isRecipe) throw new RecipeError("This post doesn't look like a recipe.");
   const photoFrame = out.photoFrame != null && out.photoFrame >= 0 && out.photoFrame < frames.length ? out.photoFrame : null;
-  return { ...out, photoFrame, swaps: cleanSwaps(out.swaps, out.ingredients.length) };
+  const photoTimeSec = post.video && out.photoTimeSec != null && out.photoTimeSec >= 0 ? out.photoTimeSec : null;
+  return { ...out, photoFrame, photoTimeSec, swaps: cleanSwaps(out.swaps, out.ingredients.length) };
 }
 
 const SwapsOnly = z.object({ swaps: z.array(SwapSchema).describe(SWAPS_DESCRIPTION) });
@@ -130,8 +155,52 @@ export async function suggestSwaps(
     `Ingredients (numbered from 0):\n${recipe.ingredients.map((x, i) => `${i}. ${x}`).join('\n')}`,
     `Method:\n${recipe.steps.join('\n')}`,
   ].join('\n\n');
-  const out = await generate(apiKey, `You help a home cook swap ingredients in a recipe.\n${SWAP_GUIDE}`, [{ text }], SwapsOnly);
+  const out = await generate(
+    apiKey,
+    `You help a home cook swap ingredients in a recipe.\n${SWAP_GUIDE}\n${METRIC_RULES}`,
+    [{ text }],
+    SwapsOnly,
+  );
   return cleanSwaps(out.swaps, recipe.ingredients.length);
+}
+
+const MetricSchema = z.object({
+  ingredients: z.array(z.string()).describe('The same ingredients, in the same order, with metric amounts.'),
+  steps: z.array(z.string()),
+  notes: z.string().nullable(),
+  swapNames: z
+    .array(z.array(z.string()))
+    .describe('For each swap group given, the alternative names with metric amounts, in the same order.'),
+});
+
+// Rewrites an existing recipe's amounts in metric. Keeps the ingredient order, so swaps still line up.
+export async function convertToMetric(
+  apiKey: string,
+  recipe: { title: string; ingredients: string[]; steps: string[]; notes: string | null; swaps?: Swap[] },
+): Promise<{ ingredients: string[]; steps: string[]; notes: string | null; swaps?: Swap[] }> {
+  const swaps = recipe.swaps ?? [];
+  const text = JSON.stringify({
+    title: recipe.title,
+    ingredients: recipe.ingredients,
+    steps: recipe.steps,
+    notes: recipe.notes,
+    swapGroups: swaps.map((s) => s.alternatives.map((a) => a.name)),
+  });
+  const out = await generate(
+    apiKey,
+    `You convert a recipe to metric units without changing anything else: same ingredients in the same order, ` +
+      `same steps, same wording apart from the units. Leave lines that are already metric or counted as they are.\n${METRIC_RULES}`,
+    [{ text }],
+    MetricSchema,
+  );
+  if (out.ingredients.length !== recipe.ingredients.length) {
+    throw new RecipeError('Gemini changed the ingredient list while converting. Try again.');
+  }
+  const converted = swaps.map((s, i) => ({
+    ...s,
+    alternatives: s.alternatives.map((a, k) => ({ ...a, name: out.swapNames[i]?.[k] ?? a.name })),
+  }));
+  return { ingredients: out.ingredients, steps: out.steps, notes: out.notes, swaps: recipe.swaps ? converted : undefined };
 }
 
 // Drops swaps that point at an ingredient that doesn't exist, and merges repeats.
@@ -150,9 +219,12 @@ export function cleanSwaps(swaps: Swap[], ingredientCount: number): Swap[] {
 
 // ---- Gemini ----
 
-type Part = { text: string } | { inlineData: { mimeType: string; data: string } };
+type Part =
+  | { text: string }
+  | { inlineData: { mimeType: string; data: string } }
+  | { fileData: { mimeType: string; fileUri: string } };
 
-const API = 'https://generativelanguage.googleapis.com/v1beta';
+export const API = 'https://generativelanguage.googleapis.com/v1beta';
 // "Latest Flash" alias, so the app keeps working as Google releases new models. If Google ever
 // doesn't recognise it, the app asks which models the key can use and picks a Flash one.
 const PREFERRED_MODEL = 'gemini-flash-latest';

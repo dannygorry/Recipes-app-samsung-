@@ -141,8 +141,9 @@ export function SettingsScreen({ onBack, onKeySaved, onConnectInstagram }: Props
           <Label style={{ fontSize: 16 }}>Your data</Label>
         </View>
         <Body muted style={{ fontSize: 14, lineHeight: 21, marginTop: 12 }}>
-          Recipes and their photos are stored only on this phone. Videos are processed on the phone and deleted
-          straight after. Gemini gets the caption, what was said and a few stills or photos from the post.
+          Recipes and their photos are stored only on this phone. To write a recipe, the app sends the post's
+          caption and the video (or a photo post's pictures) to Google's Gemini, which watches it and is then asked
+          to delete it. The video is also deleted from the phone straight after.
         </Body>
       </Card>
     </KeyboardAwareScrollView>
