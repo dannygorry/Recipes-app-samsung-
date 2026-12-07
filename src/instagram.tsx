@@ -14,6 +14,11 @@ import { Body, Display, IconButton, Label } from './ui';
 const SITE = 'https://www.instagram.com';
 const FLAG = 'instagram:connected';
 const TIMEOUT_MS = 30000;
+// Android's in-app browser normally adds "wv" to its identity, and Instagram then refuses to keep
+// the login and keeps showing "Open Instagram". Identify as ordinary Chrome on Android instead
+// (in the reduced form Chrome itself uses).
+const BROWSER_UA =
+  'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36';
 
 export function canUseInstagramLogin(): boolean {
   return Platform.OS === 'android';
@@ -139,6 +144,7 @@ export function InstagramBridge() {
         javaScriptEnabled
         domStorageEnabled
         thirdPartyCookiesEnabled
+        userAgent={BROWSER_UA}
       />
     </View>
   );
@@ -164,7 +170,13 @@ export function InstagramLoginScreen({ onDone }: { onDone: (connected: boolean) 
   const insets = useSafeAreaInsets();
   const [connected, setConnected] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
   const doneRef = useRef(false);
+
+  // Start from a clean slate, so half-finished earlier attempts can't confuse Instagram.
+  useEffect(() => {
+    (AudioExtract?.clearCookiesAsync() ?? Promise.resolve(false)).catch(() => {}).finally(() => setReady(true));
+  }, []);
 
   function hasSession(): boolean {
     try {
@@ -185,13 +197,13 @@ export function InstagramLoginScreen({ onDone }: { onDone: (connected: boolean) 
   // Instagram changes screens inside the page after logging in, without a new page load,
   // so keep checking rather than waiting for one.
   useEffect(() => {
-    if (connected) return;
+    if (connected || !ready) return;
     const t = setInterval(() => {
       if (hasSession()) markConnected();
     }, 1000);
     return () => clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connected]);
+  }, [connected, ready]);
 
   function done() {
     if (connected || hasSession()) {
@@ -229,7 +241,7 @@ export function InstagramLoginScreen({ onDone }: { onDone: (connected: boolean) 
             Instagram recipes will now fill in on their own.
           </Body>
         </View>
-      ) : (
+      ) : !ready ? null : (
         <WebView
           source={{ uri: `${SITE}/accounts/login/` }}
           injectedJavaScript={LOGIN_PROBE}
@@ -242,6 +254,7 @@ export function InstagramLoginScreen({ onDone }: { onDone: (connected: boolean) 
           javaScriptEnabled
           domStorageEnabled
           thirdPartyCookiesEnabled
+          userAgent={BROWSER_UA}
           style={{ flex: 1 }}
         />
       )}
