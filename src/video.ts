@@ -3,7 +3,7 @@
 // contain today and may stop working when they change. Instagram usually hides videos
 // from people who aren't logged in, so expect it to fail more often than TikTok.
 import { File, Paths } from 'expo-file-system';
-import { findGenericVideoUrl, imageType, parseTikTokPage } from './videoPage';
+import { findGenericVideoUrl, imageType, parseTikTokPage, tryReadTikTokInBrowser } from './videoPage';
 
 const USER_AGENT =
   'Mozilla/5.0 (Linux; Android 14; SM-S921B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
@@ -26,16 +26,24 @@ export async function findMedia(url: string, directUrl?: string | null, missingN
     // Instagram's normal page never has the video for apps; the embed page and login were already tried.
     throw new VideoError(missingNote ?? "Instagram didn't share the video. Connect Instagram in Settings to get it.");
   }
-  const pageRes = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
-  if (!pageRes.ok) throw new VideoError(`The post's page returned ${pageRes.status}.`);
-  const html = await pageRes.text();
-  const pageUrl = pageRes.url || url;
+  const pageRes = await fetch(url, { headers: { 'User-Agent': USER_AGENT } }).catch(() => null);
+  const pageUrl = pageRes?.url || url;
   if (/tiktok\.com/i.test(pageUrl)) {
+    const html = pageRes?.ok ? await pageRes.text() : '';
     const post = parseTikTokPage(html);
     if (post.imageUrls.length) return { kind: 'photos', urls: post.imageUrls.slice(0, MAX_PHOTOS), referer: pageUrl };
     if (post.videoUrl) return { kind: 'video', url: post.videoUrl, referer: pageUrl };
+    // TikTok often leaves the post out of the page (especially slideshows): read it in the hidden browser.
+    const seen = await tryReadTikTokInBrowser(pageUrl);
+    if (seen?.imageUrls.length) {
+      return { kind: 'photos', urls: seen.imageUrls.slice(0, MAX_PHOTOS), referer: 'https://www.tiktok.com/' };
+    }
+    if (seen?.videoUrl) return { kind: 'video', url: seen.videoUrl, referer: 'https://www.tiktok.com/' };
     throw new VideoError("Couldn't find the video or photos in that TikTok.");
   }
+  if (!pageRes) throw new VideoError("Couldn't open the post's page.");
+  if (!pageRes.ok) throw new VideoError(`The post's page returned ${pageRes.status}.`);
+  const html = await pageRes.text();
   const videoUrl = findGenericVideoUrl(html);
   if (!videoUrl) throw new VideoError("Couldn't find the video on that page.");
   return { kind: 'video', url: videoUrl, referer: pageUrl };

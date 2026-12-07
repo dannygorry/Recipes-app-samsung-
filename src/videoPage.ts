@@ -16,22 +16,13 @@ export function parseTikTokPage(html: string): TikTokPost {
   if (json) {
     try {
       const data = JSON.parse(json);
+      const scope = data?.__DEFAULT_SCOPE__ ?? {};
       const item =
-        data?.__DEFAULT_SCOPE__?.['webapp.video-detail']?.itemInfo?.itemStruct ??
-        data?.__DEFAULT_SCOPE__?.['webapp.photo-detail']?.itemInfo?.itemStruct ??
+        scope['webapp.video-detail']?.itemInfo?.itemStruct ??
+        scope['webapp.photo-detail']?.itemInfo?.itemStruct ??
+        scope['webapp.reflow.video.detail']?.itemInfo?.itemStruct ??
         (Object.values(data?.ItemModule ?? {})[0] as any);
-      const video = item?.video;
-      const candidates = [
-        video?.playAddr,
-        video?.downloadAddr,
-        ...(video?.bitrateInfo ?? []).flatMap((b: any) => b?.PlayAddr?.UrlList ?? []),
-      ];
-      post.videoUrl = candidates.find((u) => typeof u === 'string' && u.startsWith('http')) ?? null;
-      post.imageUrls = (item?.imagePost?.images ?? [])
-        .map((img: any) => pickImageUrl(img?.imageURL?.urlList ?? img?.displayImage?.urlList ?? []))
-        .filter((u: string | null): u is string => !!u);
-      post.caption = typeof item?.desc === 'string' && item.desc.trim() ? item.desc.trim() : null;
-      post.author = item?.author?.uniqueId ?? (typeof item?.author === 'string' ? item.author : null);
+      Object.assign(post, parseTikTokItem(item));
     } catch {
       // Fall through to the plain-text search.
     }
@@ -41,6 +32,26 @@ export function parseTikTokPage(html: string): TikTokPost {
     if (m) post.videoUrl = unescapeJson(m[1]);
   }
   return post;
+}
+
+// Reads one post's data ("itemStruct"), as found in the page or returned by TikTok's own item API.
+export function parseTikTokItem(item: any): TikTokPost {
+  const video = item?.video;
+  const candidates = [
+    video?.playAddr,
+    video?.downloadAddr,
+    ...(video?.bitrateInfo ?? []).flatMap((b: any) => b?.PlayAddr?.UrlList ?? []),
+  ];
+  return {
+    videoUrl: candidates.find((u) => typeof u === 'string' && u.startsWith('http')) ?? null,
+    imageUrls: (item?.imagePost?.images ?? [])
+      .map((img: any) =>
+        pickImageUrl([...(img?.imageURL?.urlList ?? []), ...(img?.displayImage?.urlList ?? []), ...(img?.originImage?.urlList ?? [])]),
+      )
+      .filter((u: string | null): u is string => !!u),
+    caption: typeof item?.desc === 'string' && item.desc.trim() ? item.desc.trim() : null,
+    author: item?.author?.uniqueId ?? (typeof item?.author === 'string' ? item.author : null),
+  };
 }
 
 // TikTok lists each picture in several formats; prefer JPEG, which every tool reads.
@@ -83,4 +94,14 @@ function unescapeJson(s: string): string {
 
 function decodeHtml(s: string): string {
   return s.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+}
+
+// Loaded lazily so code that runs outside the app (and its tests) doesn't need the in-app browser.
+export function tryReadTikTokInBrowser(url: string): Promise<TikTokPost | null> {
+  try {
+    const mod = require('./tiktokBrowser') as typeof import('./tiktokBrowser');
+    return mod.readTikTokInBrowser(url).catch(() => null);
+  } catch {
+    return Promise.resolve(null);
+  }
 }

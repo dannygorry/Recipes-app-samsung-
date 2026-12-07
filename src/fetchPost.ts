@@ -7,7 +7,7 @@ import {
   parseInstagramEmbed,
   type InstagramPost,
 } from './instagramPage';
-import { parseTikTokPage } from './videoPage';
+import { parseTikTokPage, tryReadTikTokInBrowser } from './videoPage';
 
 export type PostInfo = {
   caption: string | null;
@@ -36,6 +36,15 @@ export async function fetchPostInfo(url: string, instagram?: InstagramLogin): Pr
     // oEmbed doesn't cover every post (e.g. some photo posts); the page itself has the caption too.
     const fromPage = await fetchTikTokPageInfo(url).catch(() => null);
     if (fromPage?.caption) return { ...fromPage, thumbnailUrl: fromPage.thumbnailUrl ?? fromOembed?.thumbnailUrl ?? null };
+    // Last resort (often needed for slideshows): open the post in the hidden browser.
+    const seen = await tryReadTikTokInBrowser(fromPage?.resolvedUrl ?? url);
+    if (seen?.caption) {
+      return {
+        caption: seen.caption,
+        author: seen.author ?? fromOembed?.author ?? fromPage?.author ?? null,
+        thumbnailUrl: fromPage?.thumbnailUrl ?? fromOembed?.thumbnailUrl ?? seen.imageUrls[0] ?? null,
+      };
+    }
   }
   return fetchPageMeta(url);
 }
@@ -82,13 +91,14 @@ async function fetchInstagram(url: string, login?: InstagramLogin): Promise<Post
   return { ...post, note: post.videoUrl ? undefined : 'Connect Instagram in Settings to get the video.' };
 }
 
-async function fetchTikTokPageInfo(url: string): Promise<PostInfo> {
+async function fetchTikTokPageInfo(url: string): Promise<PostInfo & { resolvedUrl: string }> {
   const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
-  if (!res.ok) throw new Error(`TikTok returned ${res.status}`);
+  const resolvedUrl = res.url || url;
+  if (!res.ok) return { caption: null, author: null, thumbnailUrl: null, resolvedUrl };
   const html = await res.text();
   const post = parseTikTokPage(html);
   const og = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1];
-  return { caption: post.caption, author: post.author, thumbnailUrl: og ? decodeEntities(og) : null };
+  return { caption: post.caption, author: post.author, thumbnailUrl: og ? decodeEntities(og) : null, resolvedUrl };
 }
 
 async function fetchTikTokOembed(url: string): Promise<PostInfo> {

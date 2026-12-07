@@ -13,6 +13,7 @@ type Job = {
   url: string;
   script: string;
   timeoutMs: number;
+  userAgent: string;
   resolve: (message: string) => void;
   reject: (e: unknown) => void;
 };
@@ -21,9 +22,9 @@ let wake: (() => void) | null = null;
 
 // `script` runs once the page has loaded and must call window.ReactNativeWebView.postMessage(text) once.
 // Pages are loaded one at a time.
-export function runInHiddenPage(url: string, script: string, timeoutMs = 30000): Promise<string> {
+export function runInHiddenPage(url: string, script: string, timeoutMs = 30000, userAgent = BROWSER_UA): Promise<string> {
   return new Promise((resolve, reject) => {
-    queue.push({ url, script, timeoutMs, resolve, reject });
+    queue.push({ url, script, timeoutMs, userAgent, resolve, reject });
     wake?.();
   });
 }
@@ -32,6 +33,7 @@ export function runInHiddenPage(url: string, script: string, timeoutMs = 30000):
 export function HiddenPageBridge() {
   const [job, setJob] = useState<Job | null>(null);
   const busy = useRef(false);
+  const doneJob = useRef<Job | null>(null);
 
   useEffect(() => {
     const next = () => {
@@ -55,7 +57,9 @@ export function HiddenPageBridge() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job]);
 
-  function finish(settle: () => void) {
+  // A page can report twice (e.g. if it reloads itself); only the first answer counts.
+  function finish(settle: () => void): void {
+    if (job) doneJob.current = job;
     settle();
     busy.current = false;
     setJob(null);
@@ -63,7 +67,7 @@ export function HiddenPageBridge() {
   }
 
   if (!job) return null;
-  const current = job;
+  const current: Job = job;
 
   return (
     <View pointerEvents="none" style={styles.hidden}>
@@ -71,8 +75,12 @@ export function HiddenPageBridge() {
         key={`${current.url}#${queue.length}`}
         source={{ uri: current.url }}
         injectedJavaScript={current.script}
-        onMessage={(e: WebViewMessageEvent) => finish(() => current.resolve(e.nativeEvent.data))}
-        onError={() => finish(() => current.reject(new Error("Couldn't load the page.")))}
+        onMessage={(e: WebViewMessageEvent): void => {
+          if (doneJob.current !== current) finish(() => current.resolve(e.nativeEvent.data));
+        }}
+        onError={(): void => {
+          if (doneJob.current !== current) finish(() => current.reject(new Error("Couldn't load the page.")));
+        }}
         // Every link goes through the check below. (Otherwise the library hands links that aren't web pages,
         // like TikTok's "open the app" links, to Android, which opens the TikTok / Instagram app.)
         originWhitelist={['*']}
@@ -82,7 +90,7 @@ export function HiddenPageBridge() {
         domStorageEnabled
         thirdPartyCookiesEnabled
         mediaPlaybackRequiresUserAction
-        userAgent={BROWSER_UA}
+        userAgent={current.userAgent}
       />
     </View>
   );

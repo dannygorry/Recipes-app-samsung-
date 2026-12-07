@@ -50,6 +50,9 @@ alone and the recipe screen says why. Listening only works in the installed app,
   Gemini watches and listens to the whole thing, including on-screen text, along with the caption. It also
   picks the moment that best shows the finished dish, which becomes the recipe's photo. The video is deleted
   from the phone and from Google afterwards.
+- TikTok photo slideshows: Gemini reads every picture (up to 20) and the caption. TikTok often leaves
+  slideshows out of the page the app downloads, so then the app opens the post in a hidden in-app browser
+  (as TikTok's computer website) and reads the pictures and caption from there.
 - It also looks where creators hide recipes: the creator's own comments (e.g. a pinned "full recipe"
   comment; TikTok via a hidden in-app browser, Instagram with the login) and links in the caption,
   comments or bio. Recipe blogs' recipe cards (schema.org) are read exactly; link-in-bio pages (Linktree
