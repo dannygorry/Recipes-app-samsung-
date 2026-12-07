@@ -50,6 +50,11 @@ alone and the recipe screen says why. Listening only works in the installed app,
   Gemini watches and listens to the whole thing, including on-screen text, along with the caption. It also
   picks the moment that best shows the finished dish, which becomes the recipe's photo. The video is deleted
   from the phone and from Google afterwards.
+- It also looks where creators hide recipes: the creator's own comments (e.g. a pinned "full recipe"
+  comment; TikTok via a hidden in-app browser, Instagram with the login) and links in the caption,
+  comments or bio. Recipe blogs' recipe cards (schema.org) are read exactly; link-in-bio pages (Linktree
+  and similar) and blog home pages are searched for the link matching the dish. The page used is shown on
+  the recipe.
 - If the video can't be sent, the app falls back to on-device listening plus six stills.
 - Recipes that fail are retried automatically each time the app starts. Editing the post text by hand is
   still possible, tucked away under "Something wrong?".

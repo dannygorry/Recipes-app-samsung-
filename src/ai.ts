@@ -81,7 +81,11 @@ Use every source together, and read carefully:
 - Text shown in the video or on the photos: creators often put ingredients, amounts, temperatures and times
   on screen as overlays or captions, sometimes only for a second. Read all of it, frame by frame if needed.
 - What's said in the video, and what's shown being done (for steps and anything not written down).
-When sources disagree, prefer exact written amounts (on-screen text or caption) over spoken ones.
+- The creator's own comments on the post, when given: a pinned comment often holds the full recipe.
+- A recipe page the creator linked to (from the caption, a comment or their bio), when given. First check it
+  is the same dish as the video; if it isn't, ignore it completely. If it is, it's usually the most exact source.
+When sources disagree, prefer exact written amounts (linked recipe page, on-screen text, caption, creator's
+comments) over spoken ones.
 Ignore hashtags, promotions and calls to follow or like.
 Keep the creator's amounts and steps when they are given. When the caption leaves things out, fill them in
 with sensible, standard amounts and steps for that dish, and set filledGaps to true so the cook knows to check.
@@ -107,6 +111,8 @@ export async function extractRecipe(
     photoPost?: boolean; // the frames are a slideshow's photos, not stills from a video
     video?: GeminiVideo | null; // the whole video, uploaded to Gemini
     existingTags?: string[];
+    creatorComments?: string[]; // the creator's own comments on the post
+    linkedRecipe?: { url: string; text: string } | null; // a recipe page the creator linked to
   },
 ): Promise<ExtractedRecipe> {
   // Keep the request under Gemini's size limit for pictures sent inline.
@@ -129,6 +135,12 @@ export async function extractRecipe(
         `Creator: ${post.author ?? 'unknown'}`,
         `<caption>\n${post.caption ?? '(none)'}\n</caption>`,
         `<transcript>\n${post.transcript ?? '(not available)'}\n</transcript>`,
+        ...(post.creatorComments?.length
+          ? [`<creator_comments>\n${post.creatorComments.join('\n---\n')}\n</creator_comments>`]
+          : []),
+        ...(post.linkedRecipe
+          ? [`<linked_recipe_page url="${post.linkedRecipe.url}">\n${post.linkedRecipe.text.slice(0, 12000)}\n</linked_recipe_page>`]
+          : []),
         post.photoPost
           ? `This is a photo post (a slideshow of ${frames.length} photos, numbered from 0), not a video. ` +
             'The recipe is often written on the photos: read the text on every photo. ' +

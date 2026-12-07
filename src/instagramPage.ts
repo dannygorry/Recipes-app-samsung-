@@ -6,6 +6,8 @@ export type InstagramPost = {
   author: string | null;
   thumbnailUrl: string | null;
   videoUrl: string | null;
+  creatorComments?: string[]; // the creator's own comments, pinned first (needs the login)
+  bioLinks?: string[]; // links in the creator's profile (needs the login)
 };
 
 // "https://www.instagram.com/reel/C1abcDEF234/?igsh=..." -> "C1abcDEF234"

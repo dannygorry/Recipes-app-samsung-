@@ -14,6 +14,8 @@ export type PostInfo = {
   author: string | null;
   thumbnailUrl: string | null;
   videoUrl?: string | null; // a direct video file, when the post gave one
+  creatorComments?: string[]; // Instagram with login: the creator's own comments
+  bioLinks?: string[]; // Instagram with login: links in the creator's profile
   note?: string; // why something is missing
 };
 
@@ -64,6 +66,8 @@ async function fetchInstagram(url: string, login?: InstagramLogin): Promise<Post
         author: full.author ?? post.author,
         thumbnailUrl: post.thumbnailUrl ?? full.thumbnailUrl,
         videoUrl: full.videoUrl ?? post.videoUrl,
+        creatorComments: full.creatorComments,
+        bioLinks: full.bioLinks,
         note: full.videoUrl ? undefined : "Instagram didn't give the video.",
       };
     } catch (e) {

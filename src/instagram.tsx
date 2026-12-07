@@ -5,20 +5,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import { WebView } from 'react-native-webview';
 import { AudioExtract } from '../modules/audio-extract';
+import { creatorComments, parseInstagramBioLinks, parseInstagramComments } from './extraPage';
 import { InstagramLoginError, instagramMediaId, parseInstagramMediaInfo, type InstagramPost } from './instagramPage';
+import { BROWSER_UA, runInHiddenPage } from './pageBridge';
 import { useTheme } from './theme';
 import { Body, Display, IconButton, Label } from './ui';
 
 const SITE = 'https://www.instagram.com';
 const FLAG = 'instagram:connected';
 const TIMEOUT_MS = 30000;
-// Android's in-app browser normally adds "wv" to its identity, and Instagram then refuses to keep
-// the login and keeps showing "Open Instagram". Identify as ordinary Chrome on Android instead
-// (in the reduced form Chrome itself uses).
-const BROWSER_UA =
-  'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Mobile Safari/537.36';
 
 export function canUseInstagramLogin(): boolean {
   return Platform.OS === 'android';
@@ -36,118 +33,62 @@ export async function disconnectInstagram(): Promise<void> {
   await AudioExtract?.clearCookiesAsync();
 }
 
-// ---- Fetching posts with the login, through a hidden browser ----
-
-type Job = {
-  shortcode: string;
-  mediaId: string;
-  resolve: (post: InstagramPost) => void;
-  reject: (e: unknown) => void;
-};
-const queue: Job[] = [];
-let wake: (() => void) | null = null;
+// ---- Fetching posts with the login, through the hidden browser ----
 
 export function fetchInstagramWithLogin(shortcode: string): Promise<InstagramPost> {
-  return new Promise((resolve, reject) => {
-    let mediaId: string;
+  let mediaId: string;
+  try {
+    mediaId = instagramMediaId(shortcode);
+  } catch (e) {
+    return Promise.reject(e);
+  }
+  // A tiny page on instagram.com, so the requests come from Instagram's own site with the login cookies.
+  return runInHiddenPage(`${SITE}/robots.txt`, requestScript(mediaId), TIMEOUT_MS).then((raw) => {
     try {
-      mediaId = instagramMediaId(shortcode);
+      const msg = JSON.parse(raw);
+      if (msg.error) throw new Error(`Couldn't reach Instagram (${msg.error}).`);
+      const post = parseInstagramMediaInfo(msg.info.status, msg.info.body);
+      const comments = msg.comments ? parseInstagramComments(msg.comments.body) : [];
+      return {
+        ...post,
+        creatorComments: creatorComments(comments, post.author),
+        bioLinks: msg.user ? parseInstagramBioLinks(msg.user.body) : [],
+      };
     } catch (e) {
-      reject(e);
-      return;
+      // The login expired: forget it, so the app offers to connect again.
+      if (e instanceof InstagramLoginError) disconnectInstagram().catch(() => {});
+      throw e;
     }
-    queue.push({
-      shortcode,
-      mediaId,
-      resolve,
-      reject: (e) => {
-        // The login expired: forget it, so the app offers to connect again.
-        if (e instanceof InstagramLoginError) disconnectInstagram().catch(() => {});
-        reject(e);
-      },
-    });
-    wake?.();
   });
 }
 
-// Asks the API from inside instagram.com, so the browser sends the login cookies itself.
+// The post, then its comments and the creator's profile (for bio links). Only the post is required.
 function requestScript(mediaId: string): string {
   return `(function () {
-  fetch('/api/v1/media/${mediaId}/info/', {
-    credentials: 'include',
-    headers: { 'X-IG-App-ID': '936619743392459', 'X-Requested-With': 'XMLHttpRequest' },
-  })
-    .then(function (r) { return r.text().then(function (t) { return { status: r.status, body: t }; }); })
-    .then(function (res) { window.ReactNativeWebView.postMessage(JSON.stringify(res)); })
+  var h = { 'X-IG-App-ID': '936619743392459', 'X-Requested-With': 'XMLHttpRequest' };
+  function get(path) {
+    return fetch(path, { credentials: 'include', headers: h })
+      .then(function (r) { return r.text().then(function (t) { return { status: r.status, body: t }; }); });
+  }
+  function opt(p) { return p.catch(function () { return null; }); }
+  var out = {};
+  get('/api/v1/media/${mediaId}/info/')
+    .then(function (info) {
+      out.info = info;
+      var pk = null;
+      try { pk = JSON.parse(info.body).items[0].user.pk; } catch (e) {}
+      return Promise.all([
+        opt(get('/api/v1/media/${mediaId}/comments/?can_support_threading=true')),
+        pk ? opt(get('/api/v1/users/' + pk + '/info/')) : null,
+      ]);
+    })
+    .then(function (rest) {
+      if (rest) { out.comments = rest[0]; out.user = rest[1]; }
+      window.ReactNativeWebView.postMessage(JSON.stringify(out));
+    })
     .catch(function (e) { window.ReactNativeWebView.postMessage(JSON.stringify({ error: String(e) })); });
 })();
 true;`;
-}
-
-// Render once, anywhere in the app. It shows nothing and only loads a page while a post is being fetched.
-export function InstagramBridge() {
-  const [job, setJob] = useState<Job | null>(null);
-  const busy = useRef(false);
-
-  useEffect(() => {
-    const next = () => {
-      if (busy.current) return;
-      const j = queue.shift();
-      if (!j) return;
-      busy.current = true;
-      setJob(j);
-    };
-    wake = next;
-    next();
-    return () => {
-      wake = null;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!job) return;
-    const t = setTimeout(() => finish(() => job.reject(new Error('Instagram took too long to answer.'))), TIMEOUT_MS);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job]);
-
-  function finish(settle: () => void) {
-    settle();
-    busy.current = false;
-    setJob(null);
-    setTimeout(() => wake?.(), 0);
-  }
-
-  if (!job) return null;
-
-  function onMessage(e: WebViewMessageEvent) {
-    if (!job) return;
-    try {
-      const msg = JSON.parse(e.nativeEvent.data);
-      if (msg.error) throw new Error(`Couldn't reach Instagram (${msg.error}).`);
-      const post = parseInstagramMediaInfo(msg.status, msg.body);
-      finish(() => job.resolve(post));
-    } catch (err) {
-      finish(() => job.reject(err));
-    }
-  }
-
-  return (
-    <View pointerEvents="none" style={styles.hidden}>
-      <WebView
-        key={job.shortcode}
-        // A tiny page on instagram.com, so the request comes from Instagram's own site.
-        source={{ uri: `${SITE}/robots.txt` }}
-        injectedJavaScript={requestScript(job.mediaId)}
-        onMessage={onMessage}
-        onError={() => finish(() => job.reject(new Error("Couldn't reach Instagram.")))}
-        javaScriptEnabled
-        domStorageEnabled
-        thirdPartyCookiesEnabled
-        userAgent={BROWSER_UA}
-      />
-    </View>
-  );
 }
 
 // ---- Logging in ----
@@ -263,7 +204,6 @@ export function InstagramLoginScreen({ onDone }: { onDone: (connected: boolean) 
 }
 
 const styles = StyleSheet.create({
-  hidden: { position: 'absolute', width: 1, height: 1, opacity: 0, left: -10, top: -10 },
   bar: {
     flexDirection: 'row',
     alignItems: 'center',

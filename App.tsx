@@ -13,7 +13,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, View } from 'react-native';
 import { convertToMetric, extractRecipe, RecipeError, suggestSwaps } from './src/ai';
 import { fetchPostInfo, type InstagramLogin, type PostInfo } from './src/fetchPost';
-import { fetchInstagramWithLogin, InstagramBridge, InstagramLoginScreen, isInstagramConnected } from './src/instagram';
+import { fetchInstagramWithLogin, InstagramLoginScreen, isInstagramConnected } from './src/instagram';
+import { HiddenPageBridge } from './src/pageBridge';
+import { gatherExtras, type Extras } from './src/extras';
 import {
   canListen,
   deleteLeftoverMedia,
@@ -38,6 +40,7 @@ import { addFromRecipe, addOwnItem, loadShopping, saveShopping, type ShoppingIte
 import { loadRecipes, saveRecipes, type Recipe } from './src/storage';
 
 type VideoMedia = {
+  extras?: Extras;
   transcript?: string;
   frames: VideoFrame[];
   photoPost: boolean;
@@ -126,8 +129,9 @@ export default function App() {
       author: string | undefined,
       media: VideoMedia,
     ) => {
-      const { transcript, frames, photoPost, gemini, video } = media;
-      if (!text && !transcript && !frames.length && !gemini) {
+      const { transcript, frames, photoPost, gemini, video, extras } = media;
+      const hasExtras = !!(extras?.linkedRecipe || extras?.creatorComments.length);
+      if (!text && !transcript && !frames.length && !gemini && !hasExtras) {
         updateRecipe(id, { status: 'needs-caption', progress: undefined });
         return;
       }
@@ -147,6 +151,8 @@ export default function App() {
           frames: stills,
           photoPost,
           existingTags,
+          creatorComments: extras?.creatorComments,
+          linkedRecipe: extras?.linkedRecipe,
         });
       try {
         let usedVideo = !!gemini;
@@ -192,6 +198,7 @@ export default function App() {
           photoUri,
           metric: true,
           watched: usedVideo || undefined,
+          sourceLink: extras?.linkedRecipe?.url,
           progress: undefined,
         });
       } catch (e) {
@@ -239,6 +246,18 @@ export default function App() {
 
       // Get the video (or a photo post's pictures). Gemini watches the video itself when it can;
       // a transcript from the phone is only reused when that wasn't possible.
+      // Meanwhile, look for the recipe in the creator's comments and linked pages.
+      const extrasPromise = (async () => {
+        const post = current.source === 'Instagram' ? await getPost() : null;
+        return gatherExtras({
+          url: current.url,
+          source: current.source,
+          caption: text,
+          comments: post?.creatorComments,
+          bioLinks: post?.bioLinks,
+        });
+      })().catch(() => undefined);
+
       const media: VideoMedia = { transcript: relisten ? undefined : current.transcript, frames: [], photoPost: false };
       const reuseTranscript = media.transcript !== undefined && !current.photoPost && !current.watched;
       if (!reuseTranscript && canListen()) {
@@ -270,6 +289,7 @@ export default function App() {
           updateRecipe(id, { transcriptNote: listenErrorMessage(e) });
         }
       }
+      media.extras = await extrasPromise;
       try {
         await finishRecipe(id, current, apiKey, text, author, media);
       } finally {
@@ -492,7 +512,7 @@ export default function App() {
             onShopping={() => setScreen({ name: 'shopping' })}
           />
         )}
-        <InstagramBridge />
+        <HiddenPageBridge />
         {/* The recipe page sets its own status bar, to match its photo header. */}
         {!open && <StatusBar style={dark ? 'light' : 'dark'} />}
       </KeyboardProvider>

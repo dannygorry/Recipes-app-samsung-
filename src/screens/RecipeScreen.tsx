@@ -368,6 +368,16 @@ export function RecipeScreen({
             </>
           )}
 
+          {recipe.sourceLink && (
+            <Pressable onPress={() => Linking.openURL(recipe.sourceLink!)} style={styles.sourceLink} hitSlop={6}>
+              <Icon name="link" size={18} />
+              <Body style={{ flex: 1, fontSize: 14 }} numberOfLines={1}>
+                Also used the creator's recipe page: {hostOf(recipe.sourceLink)}
+              </Body>
+              <Icon name="open-outline" size={16} color={c.textMuted} />
+            </Pressable>
+          )}
+
           <Button
             title="Watch the video"
             icon="play"
@@ -617,6 +627,14 @@ function Tags({
   );
 }
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <View style={styles.stat}>
@@ -670,6 +688,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.body,
     fontSize: 16,
   },
+  sourceLink: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 28 },
   manualToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 32 },
   stat: { flex: 1, alignItems: 'center', paddingHorizontal: 8 },
   divider: { width: StyleSheet.hairlineWidth, marginVertical: 4 },
