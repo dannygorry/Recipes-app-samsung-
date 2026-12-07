@@ -76,6 +76,12 @@ that best shows the finished dish (cooked, plated or served) for the recipe's ph
 ingredients, a half-cooked pan, someone talking, or one that is mostly text or blurry; return null instead.
 For tags, use one or two words each, like "dinner", "breakfast", "dessert", "italian", "chicken", "vegetarian",
 "air fryer", "one pot" or "quick". Reuse the cook's existing tags when they fit, so their book stays consistent.
+Use every source together, and read carefully:
+- The caption: often has the full ingredient list and amounts, sometimes after a story or a list of hashtags.
+- Text shown in the video or on the photos: creators often put ingredients, amounts, temperatures and times
+  on screen as overlays or captions, sometimes only for a second. Read all of it, frame by frame if needed.
+- What's said in the video, and what's shown being done (for steps and anything not written down).
+When sources disagree, prefer exact written amounts (on-screen text or caption) over spoken ones.
 Ignore hashtags, promotions and calls to follow or like.
 Keep the creator's amounts and steps when they are given. When the caption leaves things out, fill them in
 with sensible, standard amounts and steps for that dish, and set filledGaps to true so the cook knows to check.
@@ -128,7 +134,7 @@ export async function extractRecipe(
             'The recipe is often written on the photos: read the text on every photo. ' +
             'For photoFrame, pick the photo that best shows the finished dish.'
           : post.video
-            ? 'The video is attached: watch and listen to all of it.'
+            ? 'The video is attached: watch and listen to all of it, and read every piece of text shown on screen.'
             : frames.length
               ? `Stills: ${frames.length}, numbered from 0.`
               : 'No stills.',

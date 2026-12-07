@@ -7,8 +7,9 @@ import type { GeminiVideo } from './ai';
 import { downloadPhotos, downloadVideo, findMedia, VideoError } from './video';
 
 const MAX_SECONDS = 10 * 60;
-// Where to take stills: the start (many videos open on the finished dish) and the end.
-const FRAME_POSITIONS = [0.03, 0.2, 0.6, 0.78, 0.9, 0.98];
+// Spread through the video, so on-screen text (ingredients, amounts) is likely to be caught when the
+// video itself can't be sent to Gemini.
+const FRAME_POSITIONS = [0.03, 0.1, 0.18, 0.26, 0.34, 0.42, 0.5, 0.58, 0.66, 0.74, 0.82, 0.9, 0.98];
 const FRAME_SIZE = 768;
 
 // A still from a video, or one of a photo post's pictures.
