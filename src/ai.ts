@@ -297,16 +297,49 @@ async function generate<T extends z.ZodType>(apiKey: string, system: string, par
   return checked.data;
 }
 
-async function call(apiKey: string, modelId: string, body: string): Promise<Response> {
-  try {
-    return await fetch(`${API}/models/${modelId}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      body,
-    });
-  } catch {
-    throw new RecipeError('Could not reach Gemini. Check your internet connection.');
+// Android may cut an app off the internet while it's in the background (e.g. after sharing a post and
+// going back to Instagram). The app sets this to wait until it's open again; by default it waits briefly.
+let waitForNetwork: () => Promise<void> = () => new Promise((r) => setTimeout(r, 3000));
+export function setNetworkWaiter(fn: () => Promise<void>): void {
+  waitForNetwork = fn;
+}
+
+const NETWORK_TRIES = 4;
+
+// Runs a request, and if the phone couldn't reach the server, waits (see above) and tries again.
+export async function withNetworkRetry<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (attempt >= NETWORK_TRIES - 1) throw e;
+      await waitForNetwork();
+    }
   }
+}
+
+async function call(apiKey: string, modelId: string, body: string): Promise<Response> {
+  let last: unknown;
+  for (let attempt = 0; attempt < NETWORK_TRIES; attempt++) {
+    if (attempt > 0) await waitForNetwork();
+    try {
+      const res = await fetch(`${API}/models/${modelId}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+        body,
+      });
+      // Overloaded: worth another go after a pause.
+      if ((res.status === 503 || res.status === 500) && attempt < NETWORK_TRIES - 1) {
+        await new Promise((r) => setTimeout(r, 4000 * (attempt + 1)));
+        continue;
+      }
+      return res;
+    } catch (e) {
+      last = e;
+    }
+  }
+  const why = last instanceof Error && last.message ? ` (${last.message})` : '';
+  throw new RecipeError(`Could not reach Gemini${why}. It'll try again when you next open the app.`);
 }
 
 // Asks which models this key can use, and picks the newest general Flash model.

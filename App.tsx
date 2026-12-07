@@ -10,8 +10,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useTheme } from './src/theme';
 import { useIncomingShare } from 'expo-sharing';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, View } from 'react-native';
-import { convertToMetric, extractRecipe, RecipeError, suggestSwaps } from './src/ai';
+import { AppState, BackHandler, View } from 'react-native';
+import { convertToMetric, extractRecipe, RecipeError, setNetworkWaiter, suggestSwaps } from './src/ai';
 import { fetchPostInfo, type InstagramLogin, type PostInfo } from './src/fetchPost';
 import { fetchInstagramWithLogin, InstagramLoginScreen, isInstagramConnected } from './src/instagram';
 import { HiddenPageBridge } from './src/pageBridge';
@@ -47,6 +47,24 @@ type VideoMedia = {
   gemini?: GeminiVideo;
   video?: { file: import('expo-file-system').File; durationMs: number };
 };
+
+// While the app is in the background Android may cut it off the internet; network retries wait until it's open.
+setNetworkWaiter(
+  () =>
+    new Promise((resolve) => {
+      const settle = () => setTimeout(resolve, 1500);
+      if (AppState.currentState === 'active') {
+        setTimeout(resolve, 3000);
+        return;
+      }
+      const sub = AppState.addEventListener('change', (state) => {
+        if (state === 'active') {
+          sub.remove();
+          settle();
+        }
+      });
+    }),
+);
 
 type Screen =
   | { name: 'list' }
@@ -198,6 +216,7 @@ export default function App() {
           photoUri,
           metric: true,
           watched: usedVideo || undefined,
+          ...(usedVideo ? { transcriptNote: 'Gemini watched and listened to the whole video.' } : {}),
           sourceLink: extras?.linkedRecipe?.url,
           progress: undefined,
         });
@@ -359,6 +378,26 @@ export default function App() {
       await convertOldRecipesToMetric();
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded, makeRecipe]);
+
+  // Whenever the app comes back to the front, retry recipes that failed (e.g. lost connection in the background).
+  const retryingFailed = useRef(false);
+  useEffect(() => {
+    if (!loaded) return;
+    const sub = AppState.addEventListener('change', async (state) => {
+      if (state !== 'active' || retryingFailed.current) return;
+      retryingFailed.current = true;
+      try {
+        const failed = recipesRef.current.filter((r) => r.status === 'error');
+        for (const r of failed) {
+          const now = recipesRef.current.find((x) => x.id === r.id);
+          if (now?.status === 'error') await makeRecipe(r.id, { relisten: true });
+        }
+      } finally {
+        retryingFailed.current = false;
+      }
+    });
+    return () => sub.remove();
   }, [loaded, makeRecipe]);
 
   // Recipes made before the app went metric are rewritten in g / ml / °C, once each, in the background.

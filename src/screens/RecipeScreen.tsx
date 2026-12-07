@@ -183,7 +183,10 @@ export function RecipeScreen({
             </Card>
           )}
 
-          {recipe.source === 'Instagram' && !busy && (!recipe.caption || (recipe.transcript === undefined && !recipe.watched)) && (
+          {recipe.source === 'Instagram' &&
+            !busy &&
+            (recipe.status === 'needs-caption' ||
+              (recipe.status === 'ready' && !recipe.caption && !recipe.watched && recipe.transcript === undefined)) && (
             <InstagramHelp hasCaption={!!recipe.caption} onConnect={onConnectInstagram} onRetry={onRelisten} />
           )}
 

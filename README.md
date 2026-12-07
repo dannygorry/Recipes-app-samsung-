@@ -100,6 +100,11 @@ On the free tier there's a daily limit on requests, and Google may use what's se
 transcripts, stills) to improve its products. If Google stops recognising the model name the app uses,
 the app asks which models the key can use and picks the newest Flash model.
 
+If the phone can't reach Gemini (Android often cuts the internet for apps in the background), the app
+waits until it's open again and retries, and any recipe that still failed is retried every time you come
+back to the app. On Samsung phones, setting **Settings → Apps → Recipe Reels → Battery** to
+**Unrestricted** lets recipes finish while you're in another app.
+
 ## Run it
 
 ```bash

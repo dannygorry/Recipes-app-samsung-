@@ -75,7 +75,6 @@ export async function processVideo(
         const { uploadVideo } = require('./geminiFiles') as typeof import('./geminiFiles');
         result.gemini = await uploadVideo(apiKey, video, onStep);
         result.video = { file: video, durationMs };
-        result.transcriptNote = 'Gemini watched and listened to the whole video.';
         keepVideo = true;
         return result;
       } catch {
