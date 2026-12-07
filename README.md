@@ -115,7 +115,7 @@ powder = 1 tbsp).
 
 The − / + on a recipe changes how many it serves (or, if the recipe doesn't say, makes it ½×, 2×…). Every amount
 in the ingredients and the method follows: 900 g becomes 1.35 kg, 2 tbsp becomes 3 tbsp, "the 3 eggs" in a step
-becomes "the 6 eggs" (eggs always round to whole eggs). Times, oven temperatures and sizes never change. Adding to the shopping list uses the new
+becomes "the 6 eggs" (eggs and garlic cloves always round to whole ones). Times, oven temperatures and sizes never change. Adding to the shopping list uses the new
 amounts. The choice is remembered per recipe; Reset goes back to the video's amounts.
 
 ## Cook mode

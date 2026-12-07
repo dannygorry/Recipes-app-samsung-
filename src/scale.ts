@@ -123,22 +123,32 @@ function scaleAmount(amount: string, factor: number, unit: string, kind: Kind | 
   return text + '\u0000' + (outUnit === unit ? agree(unit, text) : outUnit);
 }
 
-// The scaled amount + unit, keeping the original spacing between them.
-// Eggs can't be split, so egg counts round to whole eggs (at least 1): 3 eggs ×0.5 → 2 eggs, not 1½.
+// Eggs and garlic cloves can't sensibly be split, so they round to whole ones (at least 1):
+// 3 eggs ×0.5 → 2 eggs, 3 garlic cloves ×0.5 → 2 garlic cloves, not 1½.
 const EGG = /^\s*(?:(?:large|medium|small|free[- ]range|whole|beaten)\s+)*eggs?\b/i;
+const GARLIC = /^\s*(?:(?:large|medium|small|big|fat)\s+)*garlic\b(?!\s+(?:powder|paste|granules|salt|oil|pur[eé]e))/i;
+const WHOLE_UNITS = /^cloves?$/i; // "2 cloves garlic", "1 clove of garlic"
 
-function scaleCount(amount: string, factor: number, after: string): string {
-  if (!EGG.test(after)) return replaceAmount(amount, '', '', factor);
+function wholeAmount(amount: string, factor: number): string {
   const parts = amount
     .split(/\s*(?:-|–|to)\s*/)
     .map((p) => String(Math.max(1, Math.round(parseNum(p) * factor))));
   return parts.length > 1 && parts[0] !== parts[1] ? `${parts[0]}-${parts[1]}` : parts[0];
 }
 
-// "1 eggs" → "1 egg", "2 egg" → "2 eggs" (and the same for yolks and whites) after scaling.
+function scaleCount(amount: string, factor: number, after: string): string {
+  if (EGG.test(after) || GARLIC.test(after)) return wholeAmount(amount, factor);
+  return replaceAmount(amount, '', '', factor);
+}
+
+// "1 eggs" → "1 egg", "2 egg" → "2 eggs" (and the same for yolks, whites and garlic cloves) after scaling.
 function eggWords(text: string): string {
-  const adj = '((?:\\s+(?:large|medium|small|free[- ]range|whole|beaten))*\\s+)';
+  const adj = '((?:\\s+(?:large|medium|small|big|fat|free[- ]range|whole|beaten))*\\s+)';
   return text
+    .replace(new RegExp(`(?<![\\d.,/-])(1)${adj}(garlic\\s+(?:clove|bulb|head))s\\b`, 'gi'), '$1$2$3')
+    .replace(new RegExp(`(?<![\\d.,/])(\\d+(?:-\\d+)?)${adj}(garlic\\s+(?:clove|bulb|head))(?!s)\\b`, 'gi'), (m, n, a, w) =>
+      n === '1' ? m : `${n}${a}${w}s`,
+    )
     .replace(new RegExp(`(?<![\\d.,/-])(1)${adj}(egg\\s+(?:yolk|white))s\\b`, 'gi'), '$1$2$3')
     .replace(new RegExp(`(?<![\\d.,/])(\\d+(?:-\\d+)?)${adj}(egg\\s+(?:yolk|white))(?!s)\\b`, 'gi'), (m, n, a, w) =>
       n === '1' ? m : `${n}${a}${w}s`,
@@ -150,6 +160,10 @@ function eggWords(text: string): string {
 }
 
 function replaceAmount(amount: string, space: string, unit: string, factor: number): string {
+  if (WHOLE_UNITS.test(unit)) {
+    const whole = wholeAmount(amount, factor);
+    return `${whole}${space}${agree(unit, whole)}`;
+  }
   const kind = unit ? UNITS[unit.toLowerCase()] : 'bare';
   const [a, u] = scaleAmount(amount, factor, unit, kind ?? 'bare').split('\u0000');
   return unit ? `${a}${space}${u}` : a;
