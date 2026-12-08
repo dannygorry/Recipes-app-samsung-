@@ -45,6 +45,7 @@ import type { GeminiVideo } from './src/ai';
 import { detectSource, extractUrl } from './src/links';
 import { autoBackup, makeBackup } from './src/backup';
 import { CookScreen } from './src/screens/CookScreen';
+import { EditRecipeScreen } from './src/screens/EditRecipeScreen';
 import { ListScreen } from './src/screens/ListScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
@@ -98,6 +99,7 @@ type Screen =
   | { name: 'settings' }
   | { name: 'shopping' }
   | { name: 'cook'; id: string }
+  | { name: 'edit'; id: string }
   | { name: 'instagram'; back: Screen };
 
 const instagramLogin: InstagramLogin = { connected: isInstagramConnected, fetch: fetchInstagramWithLogin };
@@ -188,7 +190,7 @@ export default function App() {
   // Android back button returns to the list.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (screen.name === 'list' || screen.name === 'cook') return false; // cook mode asks first, itself
+      if (screen.name === 'list' || screen.name === 'cook' || screen.name === 'edit') return false; // cook mode asks first, itself
       setScreen(screen.name === 'instagram' ? screen.back : { name: 'list' });
       return true;
     });
@@ -306,6 +308,7 @@ export default function App() {
                 }
               : {}),
           sourceLink: extras?.linkedRecipe?.url,
+          edited: undefined,
           progress: undefined,
         };
 
@@ -650,6 +653,7 @@ export default function App() {
   }, [makeRecipe, convertOldRecipesToMetric]);
 
   const open = screen.name === 'recipe' ? recipes.find((r) => r.id === screen.id) : undefined;
+  const editing = screen.name === 'edit' ? recipes.find((r) => r.id === screen.id && r.recipe) : undefined;
   const cooking = screen.name === 'cook' ? recipes.find((r) => r.id === screen.id && r.recipe) : undefined;
 
   // Asks Gemini for swaps for a recipe made before swaps existed, and keeps them.
@@ -693,7 +697,17 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <KeyboardProvider>
-        {cooking ? (
+        {editing ? (
+          <EditRecipeScreen
+            recipe={editing}
+            onCancel={() => setScreen({ name: 'recipe', id: editing.id })}
+            onSave={(content) => {
+              // Marked metric and with amounts in the steps, so the background passes never rewrite what you typed.
+              updateRecipe(editing.id, { recipe: content, edited: true, metric: true, stepAmounts: true });
+              setScreen({ name: 'recipe', id: editing.id });
+            }}
+          />
+        ) : cooking ? (
           <CookScreen
             recipe={cooking}
             scale={cooking.scale ?? 1}
@@ -749,6 +763,7 @@ export default function App() {
             scale={open.scale ?? 1}
             onScaleChange={(scale) => updateRecipe(open.id, { scale })}
             onCook={() => setScreen({ name: 'cook', id: open.id })}
+            onEdit={() => setScreen({ name: 'edit', id: open.id })}
             group={groupOf(recipes, open).map((r) => ({ id: r.id, title: r.recipe?.title ?? 'Recipe' }))}
             onOpenRecipe={(id) => setScreen({ name: 'recipe', id })}
             onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'recipe', id: open.id } })}
@@ -788,7 +803,7 @@ export default function App() {
         )}
         <HiddenPageBridge />
         {/* The recipe page sets its own status bar, to match its photo header. */}
-        {!open && !cooking && <StatusBar style={dark ? 'light' : 'dark'} />}
+        {!open && !cooking && !editing && <StatusBar style={dark ? 'light' : 'dark'} />}
       </KeyboardProvider>
     </SafeAreaProvider>
   );

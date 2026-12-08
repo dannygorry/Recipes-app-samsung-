@@ -120,6 +120,13 @@ between them. Making it again from the video remakes the whole set, keeping each
 One dish with parts (a sauce, a topping) stays one recipe with headed parts. Still one AI request per video.
 Recipes made before this stay as they are; remake one from the video to split it.
 
+## Editing a recipe
+
+The pencil at the top of a recipe (or Edit recipe at the bottom) opens the editor: title, servings, time,
+ingredients with part headings ("Sauce"), steps and notes. Add, remove and move lines up or down; swaps follow their
+ingredients. Edited recipes are left alone by the app's background clean-ups, and Make it again from the video asks
+before replacing your edits.
+
 ## Servings
 
 The − / + on a recipe changes how many it serves (or, if the recipe doesn't say, makes it ½×, 2×…). Every amount

@@ -46,6 +46,7 @@ type Props = {
   onCook: () => void;
   group: { id: string; title: string }[]; // every recipe from this video, in order (just this one for most)
   onOpenRecipe: (id: string) => void;
+  onEdit: () => void;
 };
 
 export function RecipeScreen({
@@ -68,7 +69,17 @@ export function RecipeScreen({
   onCook,
   group,
   onOpenRecipe,
+  onEdit,
 }: Props) {
+  // Remaking from the video replaces any changes you made by hand, so ask first.
+  const remake = () => {
+    const others = group.length > 1 ? ` (and the other ${group.length - 1} from this video)` : '';
+    if (!recipe.edited) return onRelisten();
+    Alert.alert('Replace your edits?', `Making it again from the video replaces the changes you made to this recipe${others}.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Make it again', style: 'destructive', onPress: onRelisten },
+    ]);
+  };
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
@@ -429,6 +440,17 @@ export function RecipeScreen({
                   <Body style={{ marginTop: 8 }}>{r.notes}</Body>
                 </>
               )}
+
+              {!busy && (
+                <>
+                  <Button title="Edit recipe" icon="create-outline" variant="outline" onPress={onEdit} style={{ marginTop: 28 }} />
+                  {recipe.edited && (
+                    <Body muted style={{ fontSize: 13, marginTop: 8, textAlign: 'center' }}>
+                      You've edited this recipe.
+                    </Body>
+                  )}
+                </>
+              )}
             </>
           )}
 
@@ -477,7 +499,7 @@ export function RecipeScreen({
               title={r ? (group.length > 1 ? `Make all ${group.length} again from the video` : 'Make it again from the video') : 'Try again'}
               icon="refresh"
               variant="outline"
-              onPress={onRelisten}
+              onPress={r ? remake : onRelisten}
               style={{ marginTop: 16 }}
             />
           )}
@@ -539,7 +561,10 @@ export function RecipeScreen({
             {r?.title ?? 'New recipe'}
           </Display>
         )}
-        <IconButton name="play" label="Watch video" onImage={!pastHero} onPress={() => Linking.openURL(recipe.url)} />
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          {r && !busy && <IconButton name="create-outline" label="Edit recipe" onImage={!pastHero} onPress={onEdit} />}
+          <IconButton name="play" label="Watch video" onImage={!pastHero} onPress={() => Linking.openURL(recipe.url)} />
+        </View>
       </View>
     </View>
   );

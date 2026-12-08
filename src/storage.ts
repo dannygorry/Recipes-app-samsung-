@@ -28,6 +28,7 @@ export type Recipe = {
   // numbered in the order the video shows them (groupIndex, from 0). Missing for a video with one recipe.
   groupId?: string;
   groupIndex?: number;
+  edited?: boolean; // changed by hand: remaking from the video asks first, as it replaces the changes
   scale?: number; // servings chosen on the recipe page, as a multiple of the original (1 = as in the video)
   photoPost?: boolean; // a TikTok slideshow: the recipe is read from its photos each time
   recipe?: Omit<ExtractedRecipe, 'photoFrame' | 'photoTimeSec' | 'tags' | 'swaps' | 'sections'> & {
