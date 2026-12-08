@@ -111,6 +111,15 @@ powder = 1 tbsp).
 - Open the list with the cart button on the home screen; the badge shows what's left to buy. Tick items off as you shop, add your own, clear ticked items, or send the list to someone with the share button.
 - The list is kept on the phone.
 
+## Several recipes in one video
+
+When a video shows separate dishes ("3 ways to load your fries", "5 sauces for the week"), each becomes its own
+recipe in your book, with its own title, photo, ingredients and method, and a shared base (the fries) repeated in
+each so any one can be made on its own. They're linked: "1 of 3 recipes from this video" with buttons to jump
+between them. Making it again from the video remakes the whole set, keeping each recipe's tags and servings.
+One dish with parts (a sauce, a topping) stays one recipe with headed parts. Still one AI request per video.
+Recipes made before this stay as they are; remake one from the video to split it.
+
 ## Servings
 
 The − / + on a recipe changes how many it serves (or, if the recipe doesn't say, makes it ½×, 2×…). Every amount

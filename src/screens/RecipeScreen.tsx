@@ -1,6 +1,6 @@
 import { StatusBar } from 'expo-status-bar';
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
+import { Alert, Linking, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Swap } from '../ai';
@@ -44,6 +44,8 @@ type Props = {
   scale: number; // 1 = as in the video
   onScaleChange: (scale: number) => void;
   onCook: () => void;
+  group: { id: string; title: string }[]; // every recipe from this video, in order (just this one for most)
+  onOpenRecipe: (id: string) => void;
 };
 
 export function RecipeScreen({
@@ -64,6 +66,8 @@ export function RecipeScreen({
   scale,
   onScaleChange,
   onCook,
+  group,
+  onOpenRecipe,
 }: Props) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -169,6 +173,36 @@ export function RecipeScreen({
               <Stat label="Serves" value={r.servings ? scaleServings(r.servings, scale) : scale === 1 ? '—' : `×${scale}`} />
               <View style={[styles.divider, { backgroundColor: c.border }]} />
               <Stat label="Items" value={String(r.ingredients.length)} />
+            </View>
+          )}
+          {group.length > 1 && (
+            <View style={{ marginTop: 20 }}>
+              <Label muted style={{ fontSize: 13 }}>
+                {`${group.findIndex((g) => g.id === recipe.id) + 1} of ${group.length} recipes from this video`}
+              </Label>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.groupRow}>
+                {group.map((g, k) => {
+                  const here = g.id === recipe.id;
+                  return (
+                    <Pressable
+                      key={g.id}
+                      disabled={here}
+                      onPress={() => {
+                        tap();
+                        onOpenRecipe(g.id);
+                      }}
+                      style={[
+                        styles.groupChip,
+                        here ? { backgroundColor: c.inverse, borderColor: c.inverse } : { borderColor: c.border },
+                      ]}
+                    >
+                      <Label style={{ color: here ? c.onInverse : c.text }} numberOfLines={1}>
+                        {`${k + 1}. ${g.title}`}
+                      </Label>
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
             </View>
           )}
           {r && recipe.status === 'ready' && (
@@ -440,7 +474,7 @@ export function RecipeScreen({
           )}
           {canListen && !busy && (
             <Button
-              title={r ? 'Make it again from the video' : 'Try again'}
+              title={r ? (group.length > 1 ? `Make all ${group.length} again from the video` : 'Make it again from the video') : 'Try again'}
               icon="refresh"
               variant="outline"
               onPress={onRelisten}
@@ -721,6 +755,8 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
+  groupRow: { gap: 8, paddingTop: 10 },
+  groupChip: { borderRadius: radius.pill, borderWidth: 1.5, paddingHorizontal: 14, height: 36, justifyContent: 'center', maxWidth: 260 },
   servings: {
     flexDirection: 'row',
     alignItems: 'center',

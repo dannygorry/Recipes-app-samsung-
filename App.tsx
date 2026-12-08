@@ -62,7 +62,7 @@ import {
   saveShopping,
   type ShoppingEntry,
 } from './src/shopping';
-import { loadRecipes, saveRecipes, type Recipe } from './src/storage';
+import { groupOf, loadRecipes, saveRecipes, type Recipe } from './src/storage';
 
 type VideoMedia = {
   extras?: Extras;
@@ -290,36 +290,9 @@ export default function App() {
         }
         if (!result || !used) throw lastError ?? new RecipeError('Add an AI key in Settings first.');
 
-        const { isRecipe: _ignored, photoFrame, photoTimeSec, tags: suggestedTags, ...recipe } = result;
-        const latest = recipesRef.current.find((r) => r.id === id);
-        const tags = latest?.tagsEdited ? latest.tags : normalizeTags(suggestedTags).slice(0, 6);
-
-        // The recipe's photo: the moment Gemini picked in the video, or the frame / photo the AI picked.
-        let photoUri = latest?.photoUri;
-        let pick: VideoFrame | undefined;
-        const extra: VideoFrame[] = [];
-        if (used.video && photoTimeSec != null && video) {
-          const still = await stillAt(video.file, photoTimeSec * 1000, video.durationMs);
-          if (still) extra.push((pick = still));
-        } else if (photoFrame != null) {
-          pick = used.frames[photoFrame];
-        }
-        if (pick) {
-          try {
-            const kept = await keepAsPhoto(pick.file, id);
-            deletePhoto(photoUri); // replace any earlier pick
-            photoUri = kept;
-          } catch {
-            // Keep the previous picture.
-          }
-        }
-        deleteQuietly(...extra.map((f) => f.file));
         const name = PROVIDER_NAME[used.ai.provider];
-        updateRecipe(id, {
+        const shared: Partial<Recipe> = {
           status: 'ready',
-          recipe,
-          tags,
-          photoUri,
           metric: true,
           stepAmounts: true,
           watched: used.watched || undefined,
@@ -334,6 +307,79 @@ export default function App() {
               : {}),
           sourceLink: extras?.linkedRecipe?.url,
           progress: undefined,
+        };
+
+        // One video can hold several dishes: the first goes in this recipe, the others in recipes of their own
+        // (reusing the ones made last time, so remaking keeps their place, tags and servings).
+        const now = recipesRef.current;
+        const latest = now.find((r) => r.id === id) ?? current;
+        const groupKey = latest.groupId ?? id;
+        const others = groupOf(now, latest).filter((r) => r.id !== id);
+        const single = result.length === 1;
+        const targets = result.map((_, i) => (i === 0 ? latest : others[i - 1]));
+        const ids = targets.map((t, i) => t?.id ?? `${groupKey}-${i}-${Date.now()}`);
+
+        const made: Recipe[] = [];
+        for (let i = 0; i < result.length; i++) {
+          const { photoFrame, photoTimeSec, tags: suggestedTags, ...recipe } = result[i];
+          const before = targets[i];
+          const rid = ids[i];
+          const tags = before?.tagsEdited ? before.tags : normalizeTags(suggestedTags).slice(0, 6);
+
+          // The photo: the moment Gemini picked in the video, or the frame / photo the AI picked.
+          let photoUri = before?.photoUri;
+          let pick: VideoFrame | undefined;
+          const extra: VideoFrame[] = [];
+          if (used.video && photoTimeSec != null && video) {
+            const still = await stillAt(video.file, photoTimeSec * 1000, video.durationMs);
+            if (still) extra.push((pick = still));
+          } else if (photoFrame != null) {
+            pick = used.frames[photoFrame];
+          }
+          if (pick) {
+            try {
+              // With several dishes two may pick the same frame, so the frame is kept (it's cleaned up after).
+              const kept = await keepAsPhoto(pick.file, rid, { keepFrame: !single && !extra.includes(pick) });
+              deletePhoto(photoUri); // replace any earlier pick
+              photoUri = kept;
+            } catch {
+              // Keep the previous picture.
+            }
+          }
+          deleteQuietly(...extra.map((f) => f.file));
+          made.push({
+            ...(before ?? {
+              id: rid,
+              url: latest.url,
+              source: latest.source,
+              addedAt: latest.addedAt - i, // just after the first in the newest-first list
+              caption: latest.caption,
+              author: latest.author,
+              thumbnailUrl: latest.thumbnailUrl,
+            }),
+            ...shared,
+            transcript: media.transcript ?? latest.transcript,
+            id: rid,
+            recipe,
+            tags,
+            photoUri,
+            groupId: single ? undefined : i === 0 ? undefined : id,
+            groupIndex: single ? undefined : i,
+          } as Recipe);
+        }
+        // Dishes from last time the video no longer gives are removed.
+        const gone = others.slice(result.length - 1);
+        gone.forEach((r) => deletePhoto(r.photoUri));
+        const goneIds = new Set(gone.map((r) => r.id));
+        setRecipes((prev) => {
+          const byId = new Map(made.map((m) => [m.id, m]));
+          const kept = prev
+            .filter((r) => !goneIds.has(r.id))
+            .map((r) => (byId.has(r.id) ? { ...r, ...byId.get(r.id)!, progress: undefined } : r));
+          const added = made.filter((m) => !prev.some((r) => r.id === m.id));
+          if (!added.length) return kept;
+          const at = kept.findIndex((r) => r.id === id);
+          return [...kept.slice(0, at + 1), ...added, ...kept.slice(at + 1)];
         });
       } catch (e) {
         const msg = e instanceof RecipeError ? e.message : 'Something went wrong making this recipe.';
@@ -350,6 +396,10 @@ export default function App() {
       const { caption, relisten } = opts;
       const current = recipesRef.current.find((r) => r.id === id);
       if (!current) return;
+      // A dish from a video with several: the whole video is remade from its first recipe.
+      if (current.groupId && current.groupId !== id && recipesRef.current.some((r) => r.id === current.groupId)) {
+        return makeRecipe(current.groupId, opts);
+      }
       updateRecipe(id, {
         status: 'processing',
         error: undefined,
@@ -699,6 +749,8 @@ export default function App() {
             scale={open.scale ?? 1}
             onScaleChange={(scale) => updateRecipe(open.id, { scale })}
             onCook={() => setScreen({ name: 'cook', id: open.id })}
+            group={groupOf(recipes, open).map((r) => ({ id: r.id, title: r.recipe?.title ?? 'Recipe' }))}
+            onOpenRecipe={(id) => setScreen({ name: 'recipe', id })}
             onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'recipe', id: open.id } })}
             onBack={() => setScreen({ name: 'list' })}
             onMakeRecipe={(caption) => makeRecipe(open.id, { caption })}

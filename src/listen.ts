@@ -186,12 +186,12 @@ export function deleteLeftoverMedia(): void {
 }
 
 // Keeps a still as the recipe's photo, in the app's permanent storage. Returns its URI.
-export async function keepAsPhoto(frame: File, recipeId: string): Promise<string> {
+export async function keepAsPhoto(frame: File, recipeId: string, opts: { keepFrame?: boolean } = {}): Promise<string> {
   const dir = new Directory(Paths.document, 'photos');
   if (!dir.exists) dir.create();
   const dest = new File(dir, `${recipeId}-${Date.now()}.jpg`);
   await frame.copy(dest);
-  deleteQuietly(frame);
+  if (!opts.keepFrame) deleteQuietly(frame);
   return dest.uri;
 }
 

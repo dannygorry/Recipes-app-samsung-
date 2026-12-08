@@ -37,7 +37,6 @@ const SECTIONS_DESCRIPTION =
   'part in order, with the ingredients listed part by part. Empty when the recipe is one part.';
 
 const RecipeSchema = z.object({
-  isRecipe: z.boolean().describe('False if the post is not about a dish or drink.'),
   title: z.string(),
   servings: z.string().nullable(),
   totalTime: z.string().nullable().describe('For example "30 min". Null if unknown.'),
@@ -67,7 +66,19 @@ const RecipeSchema = z.object({
     .describe('True if you had to guess amounts, ingredients or steps that the text did not state.'),
 });
 
+// A post can hold several separate dishes (e.g. three kinds of loaded fries): one recipe each.
+const PostSchema = z.object({
+  isRecipe: z.boolean().describe('False if the post is not about a dish or drink.'),
+  recipes: z
+    .array(RecipeSchema)
+    .describe(
+      'One recipe per separate dish shown, in the order shown. Usually just one. A dish made of parts (a sauce, a ' +
+        'marinade, a topping) is one recipe with sections, not several.',
+    ),
+});
+
 export type ExtractedRecipe = z.infer<typeof RecipeSchema>;
+export const MAX_RECIPES_PER_POST = 12;
 export type Swap = z.infer<typeof SwapSchema>;
 
 const SWAP_GUIDE = `For swaps, suggest ingredients that give the same or a very close result in this dish, scaled to
@@ -121,6 +132,13 @@ When you have the video file itself, give photoTimeSec: the second where the fin
 shown most clearly and attractively, for the recipe's photo. Prefer a still moment without big text over it.
 Write steps as short, clear instructions.
 ${STEP_AMOUNTS}
+Several recipes in one post: when the post shows separate dishes that are each made and eaten on their own (e.g.
+"3 ways to load your fries", "5 sauces for the week", "breakfast, lunch and dinner"), return one recipe for each, in
+the order shown, each with its own title, servings, ingredients, steps, tags and photo (the still or second where
+that dish is shown finished). Make each one complete on its own: when they share a base (the same fries, dough or
+marinade), repeat the base's ingredients and steps in every recipe that uses it, so the cook can make any one of them
+without reading the others. Give them titles that tell them apart (e.g. "Loaded fries: chilli cheese"). When the post
+shows one dish, or one dish with parts (a sauce, a topping, a side made to go with it), return a single recipe.
 When the dish has separate parts (a sauce, a marinade, a coating, a glaze...), list the ingredients part by part and
 name each part in sections, so an ingredient used in two parts (e.g. garlic powder in the sauce and in the coating)
 clearly belongs to each. Within one part, never list the same ingredient twice: combine the amounts.
@@ -147,7 +165,7 @@ export async function extractRecipe(
     creatorComments?: string[]; // the creator's own comments on the post
     linkedRecipe?: { url: string; text: string } | null; // a recipe page the creator linked to
   },
-): Promise<ExtractedRecipe> {
+): Promise<ExtractedRecipe[]> {
   if (post.video && ai.provider !== 'gemini') throw new RecipeError('Only Gemini can take the video file itself.');
   // Keep the request under the size limit for pictures sent with it.
   const frames: Frame[] = [];
@@ -195,17 +213,16 @@ export async function extractRecipe(
       ].join('\n\n'),
     },
   ];
-  const out = await generate(ai, SYSTEM, parts, RecipeSchema, 'medium');
-  if (!out.isRecipe) throw new RecipeError("This post doesn't look like a recipe.");
-  const photoFrame = out.photoFrame != null && out.photoFrame >= 0 && out.photoFrame < frames.length ? out.photoFrame : null;
-  const photoTimeSec = post.video && out.photoTimeSec != null && out.photoTimeSec >= 0 ? out.photoTimeSec : null;
-  return {
+  const post_ = await generate(ai, SYSTEM, parts, PostSchema, 'medium');
+  const recipes = post_.recipes.filter((r) => r.title?.trim() && r.ingredients.length + r.steps.length > 0);
+  if (!post_.isRecipe || !recipes.length) throw new RecipeError("This post doesn't look like a recipe.");
+  return recipes.slice(0, MAX_RECIPES_PER_POST).map((out) => ({
     ...out,
-    photoFrame,
-    photoTimeSec,
+    photoFrame: out.photoFrame != null && out.photoFrame >= 0 && out.photoFrame < frames.length ? out.photoFrame : null,
+    photoTimeSec: post.video && out.photoTimeSec != null && out.photoTimeSec >= 0 ? out.photoTimeSec : null,
     swaps: cleanSwaps(out.swaps, out.ingredients.length),
     sections: cleanSections(out.sections, out.ingredients.length),
-  };
+  }));
 }
 
 const StepsOnly = z.object({

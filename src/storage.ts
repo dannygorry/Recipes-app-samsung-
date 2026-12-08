@@ -24,9 +24,13 @@ export type Recipe = {
   stepAmounts?: boolean; // the steps say how much of each ingredient to use (older recipes get them added once)
   sourceLink?: string; // the creator's recipe page that was used, if any
   watched?: boolean; // Gemini watched the whole video last time it was made
+  // Several dishes from one video: each is its own recipe, sharing the id of the first one (groupId) and
+  // numbered in the order the video shows them (groupIndex, from 0). Missing for a video with one recipe.
+  groupId?: string;
+  groupIndex?: number;
   scale?: number; // servings chosen on the recipe page, as a multiple of the original (1 = as in the video)
   photoPost?: boolean; // a TikTok slideshow: the recipe is read from its photos each time
-  recipe?: Omit<ExtractedRecipe, 'isRecipe' | 'photoFrame' | 'photoTimeSec' | 'tags' | 'swaps' | 'sections'> & {
+  recipe?: Omit<ExtractedRecipe, 'photoFrame' | 'photoTimeSec' | 'tags' | 'swaps' | 'sections'> & {
     swaps?: Swap[]; // missing on recipes made before swaps existed
     // Parts of the dish (sauce, coating...) with where their ingredients start. Missing on recipes made before
     // the app grouped ingredients; [] once checked and found to be one part.
@@ -55,4 +59,11 @@ export async function loadRecipes(): Promise<Recipe[]> {
 
 export async function saveRecipes(recipes: Recipe[]): Promise<void> {
   await AsyncStorage.setItem(KEY, JSON.stringify(recipes));
+}
+
+// The recipes made from the same video as this one, in the video's order (just this one for most videos).
+export function groupOf(recipes: Recipe[], recipe: Recipe): Recipe[] {
+  const key = recipe.groupId ?? recipe.id;
+  const members = recipes.filter((r) => r.id === key || r.groupId === key);
+  return members.length > 1 ? members.sort((a, b) => (a.groupIndex ?? 0) - (b.groupIndex ?? 0)) : [recipe];
 }
