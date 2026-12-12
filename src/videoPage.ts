@@ -99,6 +99,7 @@ function decodeHtml(s: string): string {
 // Loaded lazily so code that runs outside the app (and its tests) doesn't need the in-app browser.
 export function tryReadTikTokInBrowser(url: string): Promise<TikTokPost | null> {
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when needed, on purpose
     const mod = require('./tiktokBrowser') as typeof import('./tiktokBrowser');
     return mod.readTikTokInBrowser(url).catch(() => null);
   } catch {

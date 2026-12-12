@@ -76,6 +76,7 @@ let ready: Promise<boolean> | null = null;
 
 function notifications(): typeof import('expo-notifications') | null {
   try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when needed, on purpose
     return require('expo-notifications');
   } catch {
     return null;

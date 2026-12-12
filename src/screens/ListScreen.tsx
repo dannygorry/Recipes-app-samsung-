@@ -21,6 +21,8 @@ import { Body, Button, Chip, Display, Icon, IconButton, Label, Shade, Spinner, t
 type Props = {
   recipes: Recipe[];
   loaded: boolean;
+  loadError: string | null; // the saved recipes couldn't be read
+  onRetryLoad: () => void;
   message: { text: string; isError: boolean } | null;
   onAdd: (text: string) => boolean;
   onOpen: (id: string) => void;
@@ -51,6 +53,8 @@ const SOURCES = ['TikTok', 'Instagram'] as const;
 export function ListScreen({
   recipes,
   loaded,
+  loadError,
+  onRetryLoad,
   message,
   onAdd,
   onOpen,
@@ -171,7 +175,13 @@ export function ListScreen({
         contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: insets.bottom + 120, gap }}
         ListHeaderComponent={header}
         ListEmptyComponent={
-          loaded ? (
+          loadError ? (
+            <LoadFailed message={loadError} onRetry={onRetryLoad} onSettings={onSettings} />
+          ) : !loaded ? (
+            <View style={{ marginTop: 40 }}>
+              <Spinner />
+            </View>
+          ) : loaded ? (
             recipes.length === 0 ? (
               <EmptyState onAdd={() => setAdding(true)} />
             ) : (
@@ -296,6 +306,24 @@ function RecipeCard({
         )}
       </View>
     </Pressable>
+  );
+}
+
+// The saved recipes couldn't be read. Nothing is saved over them until they load or a backup is restored.
+function LoadFailed({ message, onRetry, onSettings }: { message: string; onRetry: () => void; onSettings: () => void }) {
+  return (
+    <View style={styles.empty}>
+      <Icon name="alert-circle-outline" size={36} />
+      <Display size={32} style={{ textAlign: 'center', marginTop: 12 }}>
+        {message}
+      </Display>
+      <Body muted style={{ textAlign: 'center', marginTop: 8, marginBottom: 24 }}>
+        Nothing has been changed or deleted. Try again, or restart the app. If it keeps happening, restore a backup
+        in Settings (the unreadable copy is kept aside).
+      </Body>
+      <Button title="Try again" icon="refresh" onPress={onRetry} />
+      <Button title="Settings" icon="settings-outline" variant="outline" onPress={onSettings} style={{ marginTop: 12 }} />
+    </View>
   );
 }
 

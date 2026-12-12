@@ -77,6 +77,7 @@ export async function processVideo(
     if (opts.geminiKey) {
       try {
         // Loaded here so the rest of the app (and its tests) don't need the upload module.
+        // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when needed, on purpose
         const { uploadVideo } = require('./geminiFiles') as typeof import('./geminiFiles');
         result.gemini = await uploadVideo(opts.geminiKey, video, onStep);
         keep();
@@ -113,6 +114,7 @@ export async function listenToVideo(
     onStep('Listening to the video…');
     try {
       // Loaded here, not at the top, so the app still starts where the speech module is missing.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when needed, on purpose
       const { transcribeWav } = require('./transcribe') as typeof import('./transcribe');
       const transcript = await transcribeWav(extracted.uri, extracted.durationMs);
       return transcript ? { transcript } : { transcript: '', transcriptNote: 'No speech in this video.' };
@@ -171,12 +173,16 @@ export function deleteQuietly(...files: File[]): void {
   }
 }
 
-// Deletes videos, audio and stills left behind if the app was closed while processing.
+// Deletes videos, audio and stills left behind if the app was closed while processing, and backup files made
+// for sharing (they hold every recipe).
 // Only call this when nothing is being processed (e.g. at startup).
 export function deleteLeftoverMedia(): void {
   try {
     for (const item of new Directory(Paths.cache).list()) {
-      if (item instanceof File && /^(video-\d+\.mp4|audio-\d+\.wav|frame-\d+-\d+\.jpg)$/.test(item.name)) {
+      if (
+        item instanceof File &&
+        /^(video-\d+\.mp4|audio-\d+\.wav|frame-\d+-\d+\.jpg|Recipe Reels backup .+\.json)$/.test(item.name)
+      ) {
         item.delete();
       }
     }

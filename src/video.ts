@@ -3,6 +3,7 @@
 // contain today and may stop working when they change. Instagram usually hides videos
 // from people who aren't logged in, so expect it to fail more often than TikTok.
 import { File, Paths } from 'expo-file-system';
+import { fetchWithTimeout, MEDIA_TIMEOUT_MS, PAGE_TIMEOUT_MS } from './net';
 import { findGenericVideoUrl, imageType, parseTikTokPage, tryReadTikTokInBrowser } from './videoPage';
 
 const USER_AGENT =
@@ -26,7 +27,7 @@ export async function findMedia(url: string, directUrl?: string | null, missingN
     // Instagram's normal page never has the video for apps; the embed page and login were already tried.
     throw new VideoError(missingNote ?? "Instagram didn't share the video. Connect Instagram in Settings to get it.");
   }
-  const pageRes = await fetch(url, { headers: { 'User-Agent': USER_AGENT } }).catch(() => null);
+  const pageRes = await fetchWithTimeout(url, { headers: { 'User-Agent': USER_AGENT } }, PAGE_TIMEOUT_MS).catch(() => null);
   const pageUrl = pageRes?.url || url;
   if (/tiktok\.com/i.test(pageUrl)) {
     const html = pageRes?.ok ? await pageRes.text() : '';
@@ -51,8 +52,12 @@ export async function findMedia(url: string, directUrl?: string | null, missingN
 
 export async function downloadVideo(media: { url: string; referer: string }): Promise<File> {
   // Same client as the page request, so any cookies the site set are sent too.
-  const res = await fetch(media.url, {
-    headers: { 'User-Agent': USER_AGENT, Referer: media.referer, Range: 'bytes=0-' },
+  const res = await fetchWithTimeout(
+    media.url,
+    { headers: { 'User-Agent': USER_AGENT, Referer: media.referer, Range: 'bytes=0-' } },
+    MEDIA_TIMEOUT_MS,
+  ).catch((e) => {
+    throw new VideoError(e instanceof Error && e.message ? `The video download failed: ${e.message}` : 'The video download failed.');
   });
   if (!res.ok) throw new VideoError(`The video download returned ${res.status}.`);
   const length = Number(res.headers.get('content-length') ?? 0);
@@ -70,7 +75,7 @@ export async function downloadPhotos(media: { urls: string[]; referer: string })
   const photos: (Photo | null)[] = await Promise.all(
     media.urls.map(async (url, i) => {
       try {
-        const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Referer: media.referer } });
+        const res = await fetchWithTimeout(url, { headers: { 'User-Agent': USER_AGENT, Referer: media.referer } }, PAGE_TIMEOUT_MS);
         if (!res.ok) return null;
         const data = await res.arrayBuffer();
         if (data.byteLength === 0 || data.byteLength > MAX_PHOTO_BYTES) return null;

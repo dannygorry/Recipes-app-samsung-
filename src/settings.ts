@@ -1,6 +1,7 @@
 // The AI keys (in Android's encrypted storage) and which AI writes the recipes.
 // Loaded when first needed, so the choice logic below can be used (and tested) outside the app.
 function store(): typeof import('expo-secure-store') {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when needed, on purpose
   return require('expo-secure-store');
 }
 

@@ -13,6 +13,7 @@ import {
   parseTikTokComments,
   type LinkedRecipe,
 } from './extraPage';
+import { fetchWithTimeout as fetchLimited } from './net';
 import { BROWSER_UA, runInHiddenPage } from './pageBridge';
 
 export type Extras = { creatorComments: string[]; linkedRecipe: LinkedRecipe | null };
@@ -134,12 +135,6 @@ export async function findLinkedRecipe(urls: string[], hint: string): Promise<Li
   return null;
 }
 
-async function fetchWithTimeout(url: string): Promise<Response> {
-  const controller = new AbortController();
-  const t = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-  try {
-    return await fetch(url, { headers: { 'User-Agent': BROWSER_UA }, signal: controller.signal });
-  } finally {
-    clearTimeout(t);
-  }
+function fetchWithTimeout(url: string): Promise<Response> {
+  return fetchLimited(url, { headers: { 'User-Agent': BROWSER_UA } }, FETCH_TIMEOUT_MS);
 }

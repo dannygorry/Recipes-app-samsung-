@@ -47,7 +47,8 @@
           "icon": "./assets/android-icon-monochrome.png",
           "color": "#111111"
         }
-      ]
+      ],
+      "expo-status-bar"
     ],
     "scheme": "recipereels",
     "owner": "dgordoxs-team",

@@ -8,6 +8,7 @@ import {
   type InstagramPost,
 } from './instagramPage';
 import { parseTikTokPage, tryReadTikTokInBrowser } from './videoPage';
+import { fetchWithTimeout, PAGE_TIMEOUT_MS } from './net';
 
 export type PostInfo = {
   caption: string | null;
@@ -53,14 +54,14 @@ export async function fetchPostInfo(url: string, instagram?: InstagramLogin): Pr
 async function fetchInstagram(url: string, login?: InstagramLogin): Promise<PostInfo> {
   let shortcode = instagramShortcode(url);
   if (!shortcode && isInstagramShareLink(url)) {
-    const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } }).catch(() => null);
+    const res = await fetchWithTimeout(url, { headers: { 'User-Agent': USER_AGENT } }, PAGE_TIMEOUT_MS).catch(() => null);
     shortcode = res?.url ? instagramShortcode(res.url) : null;
   }
   if (!shortcode) return fetchPageMeta(url);
 
   let post: PostInfo = { caption: null, author: null, thumbnailUrl: null, videoUrl: null };
   try {
-    const res = await fetch(embedUrl(shortcode), { headers: { 'User-Agent': USER_AGENT } });
+    const res = await fetchWithTimeout(embedUrl(shortcode), { headers: { 'User-Agent': USER_AGENT } }, PAGE_TIMEOUT_MS);
     if (res.ok) post = parseInstagramEmbed(await res.text());
   } catch {
     // Try the login next.
@@ -92,7 +93,7 @@ async function fetchInstagram(url: string, login?: InstagramLogin): Promise<Post
 }
 
 async function fetchTikTokPageInfo(url: string): Promise<PostInfo & { resolvedUrl: string }> {
-  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
+  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': USER_AGENT } }, PAGE_TIMEOUT_MS);
   const resolvedUrl = res.url || url;
   if (!res.ok) return { caption: null, author: null, thumbnailUrl: null, resolvedUrl };
   const html = await res.text();
@@ -104,9 +105,9 @@ async function fetchTikTokPageInfo(url: string): Promise<PostInfo & { resolvedUr
 async function fetchTikTokOembed(url: string): Promise<PostInfo> {
   // Short links (vm.tiktok.com/...) redirect to the full video URL, which oEmbed needs.
   const resolved = /vm\.tiktok\.com|vt\.tiktok\.com|tiktok\.com\/t\//i.test(url)
-    ? (await fetch(url, { headers: { 'User-Agent': USER_AGENT } })).url || url
+    ? (await fetchWithTimeout(url, { headers: { 'User-Agent': USER_AGENT } }, PAGE_TIMEOUT_MS)).url || url
     : url;
-  const res = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(resolved)}`);
+  const res = await fetchWithTimeout(`https://www.tiktok.com/oembed?url=${encodeURIComponent(resolved)}`, {}, PAGE_TIMEOUT_MS);
   if (!res.ok) throw new Error(`TikTok returned ${res.status}`);
   const data = await res.json();
   return {
@@ -117,7 +118,7 @@ async function fetchTikTokOembed(url: string): Promise<PostInfo> {
 }
 
 async function fetchPageMeta(url: string): Promise<PostInfo> {
-  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
+  const res = await fetchWithTimeout(url, { headers: { 'User-Agent': USER_AGENT } }, PAGE_TIMEOUT_MS);
   if (!res.ok) throw new Error(`The site returned ${res.status}`);
   const html = await res.text();
   const meta = (name: string) => {

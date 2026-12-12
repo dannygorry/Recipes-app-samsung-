@@ -25,6 +25,7 @@ import {
 } from './src/ai';
 import { fetchPostInfo, type InstagramLogin, type PostInfo } from './src/fetchPost';
 import { fetchInstagramWithLogin, InstagramLoginScreen, isInstagramConnected } from './src/instagram';
+import { ErrorBoundary } from './src/ErrorBoundary';
 import { HiddenPageBridge } from './src/pageBridge';
 import { gatherExtras, type Extras } from './src/extras';
 import {
@@ -50,6 +51,7 @@ import { ListScreen } from './src/screens/ListScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { ShoppingScreen } from './src/screens/ShoppingScreen';
+import { afterFailure, dueForRetry } from './src/retry';
 import { getAIs, type AI } from './src/settings';
 import { EMPTY_FILTER, normalizeTags, tagCounts, type ListFilter } from './src/search';
 import {
@@ -63,7 +65,7 @@ import {
   saveShopping,
   type ShoppingEntry,
 } from './src/shopping';
-import { groupOf, loadRecipes, saveRecipes, type Recipe } from './src/storage';
+import { groupOf, loadRecipes, LoadError, saveRecipes, setAsideSavedRecipes, type Recipe } from './src/storage';
 
 type VideoMedia = {
   extras?: Extras;
@@ -115,7 +117,9 @@ export default function App() {
   });
   const { c, dark } = useTheme();
   const [recipes, setRecipes] = useState<Recipe[]>([]);
+  // True once the saved recipes were read. Never true after a failed read, so nothing is saved over them.
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>({ name: 'list' });
   const [filter, setFilter] = useState<ListFilter>(EMPTY_FILTER); // kept while viewing a recipe
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
@@ -124,23 +128,44 @@ export default function App() {
   recipesRef.current = recipes;
   const [shopping, setShoppingState] = useState<ShoppingEntry[]>([]);
   const shoppingRef = useRef<ShoppingEntry[]>([]);
+  // False while the saved list hasn't been read, or couldn't be: then changes aren't saved over it.
+  const shoppingLoaded = useRef(false);
   const setShopping = useCallback((next: ShoppingEntry[]) => {
     shoppingRef.current = next;
     setShoppingState(next);
+    if (!shoppingLoaded.current) {
+      setMessage({ text: "Your saved shopping list couldn't be read, so changes aren't saved.", isError: true });
+      return;
+    }
     saveShopping(next).catch(() => setMessage({ text: 'Could not save the shopping list.', isError: true }));
   }, []);
+
+  const loadedRef = useRef(false); // `loaded`, for callbacks
+  const markLoaded = useCallback(() => {
+    loadedRef.current = true;
+    setLoaded(true);
+  }, []);
+  const loadSaved = useCallback(() => {
+    loadRecipes()
+      .then((saved) => {
+        setRecipes(saved);
+        markLoaded();
+      })
+      .catch((e) => setLoadError(e instanceof LoadError ? e.message : "Couldn't read your saved recipes."));
+  }, [markLoaded]);
 
   // Load saved recipes once, then save every change.
   useEffect(() => {
     deleteLeftoverMedia(); // runs before any listening starts
-    loadShopping().then((items) => {
-      shoppingRef.current = items;
-      setShoppingState(items);
-    });
-    loadRecipes()
-      .then(setRecipes)
-      .finally(() => setLoaded(true));
-  }, []);
+    loadShopping()
+      .then((items) => {
+        shoppingRef.current = items;
+        shoppingLoaded.current = true;
+        setShoppingState(items);
+      })
+      .catch(() => setMessage({ text: "Your saved shopping list couldn't be read.", isError: true }));
+    loadSaved();
+  }, [loadSaved]);
   useEffect(() => {
     if (loaded) saveRecipes(recipes).catch(() => setMessage({ text: 'Could not save.', isError: true }));
   }, [recipes, loaded]);
@@ -149,6 +174,8 @@ export default function App() {
   // folder is brought up to date. Also when the app goes to the background, if a backup is due.
   const backupDue = useRef(false);
   const runBackup = useCallback(async () => {
+    // Never back up a book or list that wasn't read: it would replace a good backup with an empty one.
+    if (!loadedRef.current || !shoppingLoaded.current) return;
     if (!backupDue.current || recipesRef.current.some((r) => r.status === 'processing')) return;
     backupDue.current = false;
     try {
@@ -171,13 +198,19 @@ export default function App() {
   }, [runBackup]);
 
   // Adds recipes and shopping items from a backup (only ones not already here).
+  // If the saved recipes couldn't be read, they're first copied aside, so the restore can be undone.
   const onRestore = useCallback(
-    (restored: Recipe[], items: ShoppingEntry[]) => {
+    async (restored: Recipe[], items: ShoppingEntry[]) => {
+      if (!loadedRef.current) {
+        await setAsideSavedRecipes();
+        setLoadError(null);
+        markLoaded();
+      }
       recipesRef.current = [...recipesRef.current, ...restored].sort((a, b) => b.addedAt - a.addedAt);
       setRecipes(recipesRef.current);
       if (items.length) setShopping([...shoppingRef.current, ...items]);
     },
-    [setShopping],
+    [setShopping, markLoaded],
   );
 
   // Messages disappear after a few seconds.
@@ -216,7 +249,8 @@ export default function App() {
       const { frames, photoPost, gemini, video, extras } = media;
       const hasExtras = !!(extras?.linkedRecipe || extras?.creatorComments.length);
       if (!text && !media.transcript && !frames.length && !gemini && !video && !hasExtras) {
-        updateRecipe(id, { status: 'needs-caption', progress: undefined });
+        const tried = recipesRef.current.find((r) => r.id === id)?.attempts;
+        updateRecipe(id, { status: 'needs-caption', progress: undefined, ...afterFailure(tried, true, Date.now()) });
         return;
       }
       const existingTags = tagCounts(recipesRef.current).map((t) => t.tag);
@@ -310,6 +344,8 @@ export default function App() {
           sourceLink: extras?.linkedRecipe?.url,
           edited: undefined,
           progress: undefined,
+          attempts: undefined,
+          nextRetryAt: undefined,
         };
 
         // One video can hold several dishes: the first goes in this recipe, the others in recipes of their own
@@ -386,28 +422,26 @@ export default function App() {
         });
       } catch (e) {
         const msg = e instanceof RecipeError ? e.message : 'Something went wrong making this recipe.';
-        updateRecipe(id, { status: 'error', error: msg, progress: undefined });
+        const retryable = !(e instanceof RecipeError) || e.retryable;
+        const tried = recipesRef.current.find((r) => r.id === id)?.attempts;
+        updateRecipe(id, { status: 'error', error: msg, progress: undefined, ...afterFailure(tried, retryable, Date.now()) });
       }
     },
     [updateRecipe],
   );
 
   // Link -> caption + video -> Gemini -> recipe, with no input needed.
-  // `caption` replaces the post text; `relisten` fetches the video again.
-  const makeRecipe = useCallback(
-    async (id: string, opts: { caption?: string; relisten?: boolean } = {}) => {
-      const { caption, relisten } = opts;
-      const current = recipesRef.current.find((r) => r.id === id);
-      if (!current) return;
-      // A dish from a video with several: the whole video is remade from its first recipe.
-      if (current.groupId && current.groupId !== id && recipesRef.current.some((r) => r.id === current.groupId)) {
-        return makeRecipe(current.groupId, opts);
-      }
+  // `caption` replaces the post text; `relisten` fetches the video again; `auto`: the app retrying by itself,
+  // which counts towards the retry limit (asked for by the user, the count starts again).
+  const makeRecipeNow = useCallback(
+    async (id: string, current: Recipe, opts: { caption?: string; relisten?: boolean; auto?: boolean }) => {
+      const { caption, relisten, auto } = opts;
       updateRecipe(id, {
         status: 'processing',
         error: undefined,
         progress: 'Reading the post…',
         ...(caption ? { caption } : {}),
+        ...(auto ? {} : { attempts: 0, nextRetryAt: undefined }),
       });
 
       // Fetched at most once per run, and only when needed: for the caption, or for Instagram's video address.
@@ -493,9 +527,34 @@ export default function App() {
     [updateRecipe, finishRecipe],
   );
 
+  // A recipe already being made isn't started again.
+  const making = useRef(new Set<string>());
+  const makeRecipe = useCallback(
+    async (id: string, opts: { caption?: string; relisten?: boolean; auto?: boolean } = {}) => {
+      const current = recipesRef.current.find((r) => r.id === id);
+      if (!current) return;
+      // A dish from a video with several: the whole video is remade from its first recipe.
+      if (current.groupId && current.groupId !== id && recipesRef.current.some((r) => r.id === current.groupId)) {
+        return makeRecipe(current.groupId, opts);
+      }
+      if (making.current.has(id)) return;
+      making.current.add(id);
+      try {
+        await makeRecipeNow(id, current, opts);
+      } finally {
+        making.current.delete(id);
+      }
+    },
+    [makeRecipeNow],
+  );
+
   // Returns true if the text contained a link.
   const addFromText = useCallback(
     (text: string): boolean => {
+      if (!loadedRef.current) {
+        setMessage({ text: "Your recipes haven't loaded, so new ones can't be added yet.", isError: true });
+        return false;
+      }
       const url = extractUrl(text);
       if (!url) {
         setMessage({ text: 'Paste a full link starting with http(s)://', isError: true });
@@ -542,18 +601,19 @@ export default function App() {
   useEffect(() => {
     if (!loaded || startedOld.current) return;
     startedOld.current = true;
-    // Also retry, once per app start, recipes that failed or got stuck, so nothing needs doing by hand.
-    const retry = recipesRef.current.filter(
-      (r) => !r.status || r.status === 'error' || r.status === 'needs-caption' || r.status === 'needs-key',
-    );
+    // Also retry recipes waiting for a key, and failed ones that are due another try (see retry.ts).
+    const now = Date.now();
+    const retry = recipesRef.current.filter((r) => !r.status || r.status === 'needs-key' || dueForRetry(r, now));
     (async () => {
-      for (const r of retry) await makeRecipe(r.id, { relisten: true }); // one at a time, for the free tier's limits
+      // One at a time, for the free tier's limits.
+      for (const r of retry) await makeRecipe(r.id, { relisten: true, auto: true });
       await convertOldRecipesToMetric();
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, makeRecipe]);
 
-  // Whenever the app comes back to the front, retry recipes that failed (e.g. lost connection in the background).
+  // Whenever the app comes back to the front, retry failed recipes that are due another try
+  // (e.g. lost connection in the background).
   const retryingFailed = useRef(false);
   useEffect(() => {
     if (!loaded) return;
@@ -561,10 +621,10 @@ export default function App() {
       if (state !== 'active' || retryingFailed.current) return;
       retryingFailed.current = true;
       try {
-        const failed = recipesRef.current.filter((r) => r.status === 'error');
-        for (const r of failed) {
-          const now = recipesRef.current.find((x) => x.id === r.id);
-          if (now?.status === 'error') await makeRecipe(r.id, { relisten: true });
+        const due = recipesRef.current.filter((r) => dueForRetry(r, Date.now()));
+        for (const r of due) {
+          const latest = recipesRef.current.find((x) => x.id === r.id);
+          if (latest && dueForRetry(latest, Date.now())) await makeRecipe(r.id, { relisten: true, auto: true });
         }
       } finally {
         retryingFailed.current = false;
@@ -697,110 +757,117 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <KeyboardProvider>
-        {editing ? (
-          <EditRecipeScreen
-            recipe={editing}
-            onCancel={() => setScreen({ name: 'recipe', id: editing.id })}
-            onSave={(content) => {
-              // Marked metric and with amounts in the steps, so the background passes never rewrite what you typed.
-              updateRecipe(editing.id, { recipe: content, edited: true, metric: true, stepAmounts: true });
-              setScreen({ name: 'recipe', id: editing.id });
-            }}
-          />
-        ) : cooking ? (
-          <CookScreen
-            recipe={cooking}
-            scale={cooking.scale ?? 1}
-            onClose={() => setScreen({ name: 'recipe', id: cooking.id })}
-          />
-        ) : screen.name === 'instagram' ? (
-          <InstagramLoginScreen onDone={onInstagramDone} />
-        ) : screen.name === 'settings' ? (
-          <SettingsScreen
-            onBack={toList}
-            getData={() => ({ recipes: recipesRef.current, shopping: shoppingRef.current })}
-            onRestore={onRestore}
-            onKeySaved={retryWaitingForKey}
-            onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'settings' } })}
-          />
-        ) : screen.name === 'shopping' ? (
-          <ShoppingScreen
-            items={shopping}
-            onBack={toList}
-            onToggle={(ids, checked) =>
-              setShopping(shoppingRef.current.map((i) => (ids.includes(i.id) ? { ...i, checked } : i)))
-            }
-            onRemove={(ids) => setShopping(shoppingRef.current.filter((i) => !ids.includes(i.id)))}
-            onRemoveRecipe={(recipeId) => setShopping(shoppingRef.current.filter((i) => i.recipeId !== recipeId))}
-            onAdd={(text) => setShopping(addOwnItem(shoppingRef.current, text))}
-            onClear={(onlyTicked) => setShopping(onlyTicked ? shoppingRef.current.filter((i) => !i.checked) : [])}
-            onOpenRecipe={(id) => {
-              if (recipesRef.current.some((r) => r.id === id)) setScreen({ name: 'recipe', id });
-            }}
-          />
-        ) : open ? (
-          <RecipeScreen
-            key={open.id}
-            recipe={open}
-            onAddToShopping={async (lines) => {
-              const fresh = linesToAdd(shoppingRef.current, open.id, lines);
-              if (!fresh.length) return 0;
-              // Gemini gives each line a plain shopping name, so the same thing from different recipes adds up.
-              // Without it (no key, no connection) the phone reads the amounts itself.
-              let parsed;
-              try {
-                const known = [...new Set(shoppingRef.current.map((i) => i.name))];
-                parsed = await withEachAI(await getAIs(), (ai) => shoppingItems(ai, fresh, known));
-              } catch {
-                parsed = fresh.map(parseLineLocally);
+        <ErrorBoundary onReset={toList}>
+          {editing ? (
+            <EditRecipeScreen
+              recipe={editing}
+              onCancel={() => setScreen({ name: 'recipe', id: editing.id })}
+              onSave={(content) => {
+                // Marked metric and with amounts in the steps, so the background passes never rewrite what you typed.
+                updateRecipe(editing.id, { recipe: content, edited: true, metric: true, stepAmounts: true });
+                setScreen({ name: 'recipe', id: editing.id });
+              }}
+            />
+          ) : cooking ? (
+            <CookScreen
+              recipe={cooking}
+              scale={cooking.scale ?? 1}
+              onClose={() => setScreen({ name: 'recipe', id: cooking.id })}
+            />
+          ) : screen.name === 'instagram' ? (
+            <InstagramLoginScreen onDone={onInstagramDone} />
+          ) : screen.name === 'settings' ? (
+            <SettingsScreen
+              onBack={toList}
+              getData={() => ({ recipes: recipesRef.current, shopping: shoppingRef.current })}
+              onRestore={onRestore}
+              onKeySaved={retryWaitingForKey}
+              onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'settings' } })}
+            />
+          ) : screen.name === 'shopping' ? (
+            <ShoppingScreen
+              items={shopping}
+              onBack={toList}
+              onToggle={(ids, checked) =>
+                setShopping(shoppingRef.current.map((i) => (ids.includes(i.id) ? { ...i, checked } : i)))
               }
-              const result = addFromRecipe(shoppingRef.current, { id: open.id, title: open.recipe?.title ?? 'Recipe' }, parsed);
-              setShopping(result.items);
-              return result.added;
+              onRemove={(ids) => setShopping(shoppingRef.current.filter((i) => !ids.includes(i.id)))}
+              onRemoveRecipe={(recipeId) => setShopping(shoppingRef.current.filter((i) => i.recipeId !== recipeId))}
+              onAdd={(text) => setShopping(addOwnItem(shoppingRef.current, text))}
+              onClear={(onlyTicked) => setShopping(onlyTicked ? shoppingRef.current.filter((i) => !i.checked) : [])}
+              onOpenRecipe={(id) => {
+                if (recipesRef.current.some((r) => r.id === id)) setScreen({ name: 'recipe', id });
+              }}
+            />
+          ) : open ? (
+            <RecipeScreen
+              key={open.id}
+              recipe={open}
+              onAddToShopping={async (lines) => {
+                const fresh = linesToAdd(shoppingRef.current, open.id, lines);
+                if (!fresh.length) return 0;
+                // Gemini gives each line a plain shopping name, so the same thing from different recipes adds up.
+                // Without it (no key, no connection) the phone reads the amounts itself.
+                let parsed;
+                try {
+                  const known = [...new Set(shoppingRef.current.map((i) => i.name))];
+                  parsed = await withEachAI(await getAIs(), (ai) => shoppingItems(ai, fresh, known));
+                } catch {
+                  parsed = fresh.map(parseLineLocally);
+                }
+                const result = addFromRecipe(shoppingRef.current, { id: open.id, title: open.recipe?.title ?? 'Recipe' }, parsed);
+                setShopping(result.items);
+                return result.added;
+              }}
+              onOpenShopping={() => setScreen({ name: 'shopping' })}
+              onFindSwaps={() => findSwaps(open.id)}
+              scale={open.scale ?? 1}
+              onScaleChange={(scale) => updateRecipe(open.id, { scale })}
+              onCook={() => setScreen({ name: 'cook', id: open.id })}
+              onEdit={() => setScreen({ name: 'edit', id: open.id })}
+              group={groupOf(recipes, open).map((r) => ({ id: r.id, title: r.recipe?.title ?? 'Recipe' }))}
+              onOpenRecipe={(id) => setScreen({ name: 'recipe', id })}
+              onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'recipe', id: open.id } })}
+              onBack={() => setScreen({ name: 'list' })}
+              onMakeRecipe={(caption) => makeRecipe(open.id, { caption })}
+              onRelisten={() => makeRecipe(open.id, { relisten: true })}
+              canListen={canListen()}
+              onDelete={() => {
+                deletePhoto(open.photoUri);
+                setRecipes((prev) => prev.filter((r) => r.id !== open.id));
+                setScreen({ name: 'list' });
+              }}
+              onSettings={() => setScreen({ name: 'settings' })}
+              allTags={tagCounts(recipes).map((t) => t.tag)}
+              onChangeTags={(tags) => updateRecipe(open.id, { tags: normalizeTags(tags), tagsEdited: true })}
+              onTagPress={(tag) => {
+                setFilter({ ...EMPTY_FILTER, tags: [tag] });
+                setScreen({ name: 'list' });
+              }}
+            />
+          ) : (
+            <ListScreen
+              recipes={recipes}
+              loaded={loaded}
+              loadError={loadError}
+              onRetryLoad={() => {
+              setLoadError(null);
+              loadSaved();
             }}
-            onOpenShopping={() => setScreen({ name: 'shopping' })}
-            onFindSwaps={() => findSwaps(open.id)}
-            scale={open.scale ?? 1}
-            onScaleChange={(scale) => updateRecipe(open.id, { scale })}
-            onCook={() => setScreen({ name: 'cook', id: open.id })}
-            onEdit={() => setScreen({ name: 'edit', id: open.id })}
-            group={groupOf(recipes, open).map((r) => ({ id: r.id, title: r.recipe?.title ?? 'Recipe' }))}
-            onOpenRecipe={(id) => setScreen({ name: 'recipe', id })}
-            onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'recipe', id: open.id } })}
-            onBack={() => setScreen({ name: 'list' })}
-            onMakeRecipe={(caption) => makeRecipe(open.id, { caption })}
-            onRelisten={() => makeRecipe(open.id, { relisten: true })}
-            canListen={canListen()}
-            onDelete={() => {
-              deletePhoto(open.photoUri);
-              setRecipes((prev) => prev.filter((r) => r.id !== open.id));
-              setScreen({ name: 'list' });
-            }}
-            onSettings={() => setScreen({ name: 'settings' })}
-            allTags={tagCounts(recipes).map((t) => t.tag)}
-            onChangeTags={(tags) => updateRecipe(open.id, { tags: normalizeTags(tags), tagsEdited: true })}
-            onTagPress={(tag) => {
-              setFilter({ ...EMPTY_FILTER, tags: [tag] });
-              setScreen({ name: 'list' });
-            }}
-          />
-        ) : (
-          <ListScreen
-            recipes={recipes}
-            loaded={loaded}
-            message={message}
-            filter={filter}
-            onFilterChange={setFilter}
-            onAdd={addFromText}
-            onOpen={(id) => {
-              setMessage(null);
-              setScreen({ name: 'recipe', id });
-            }}
-            onSettings={() => setScreen({ name: 'settings' })}
-            shoppingCount={unticked}
-            onShopping={() => setScreen({ name: 'shopping' })}
-          />
-        )}
+              message={message}
+              filter={filter}
+              onFilterChange={setFilter}
+              onAdd={addFromText}
+              onOpen={(id) => {
+                setMessage(null);
+                setScreen({ name: 'recipe', id });
+              }}
+              onSettings={() => setScreen({ name: 'settings' })}
+              shoppingCount={unticked}
+              onShopping={() => setScreen({ name: 'shopping' })}
+            />
+          )}
+        </ErrorBoundary>
         <HiddenPageBridge />
         {/* The recipe page sets its own status bar, to match its photo header. */}
         {!open && !cooking && !editing && <StatusBar style={dark ? 'light' : 'dark'} />}

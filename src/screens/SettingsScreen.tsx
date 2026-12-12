@@ -26,7 +26,7 @@ type Props = {
   onKeySaved: () => void;
   onConnectInstagram: () => void;
   getData: () => { recipes: Recipe[]; shopping: ShoppingEntry[] };
-  onRestore: (recipes: Recipe[], shopping: ShoppingEntry[]) => void;
+  onRestore: (recipes: Recipe[], shopping: ShoppingEntry[]) => Promise<void>;
 };
 
 const CHOICES: { value: AIChoice; title: string; text: string }[] = [
@@ -181,7 +181,7 @@ function BackupCard({
   onRestore,
 }: {
   getData: () => { recipes: Recipe[]; shopping: ShoppingEntry[] };
-  onRestore: (recipes: Recipe[], shopping: ShoppingEntry[]) => void;
+  onRestore: (recipes: Recipe[], shopping: ShoppingEntry[]) => Promise<void>;
 }) {
   const { c } = useTheme();
   const [status, setStatus] = useState<BackupStatus | null>(null);
@@ -243,7 +243,7 @@ function BackupCard({
         ),
       );
       if (!ok) return null;
-      onRestore(await restorePhotos(plan.recipes, backup.photos), plan.shopping);
+      await onRestore(await restorePhotos(plan.recipes, backup.photos), plan.shopping);
       return `Restored ${plan.recipes.length} recipe${plan.recipes.length === 1 ? '' : 's'}.`;
     });
 

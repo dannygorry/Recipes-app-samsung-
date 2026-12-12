@@ -4,6 +4,7 @@
 
 // Loaded when first needed, so the list logic can be used (and tested) outside the app.
 function storage(): typeof import('@react-native-async-storage/async-storage').default {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when needed, on purpose
   return require('@react-native-async-storage/async-storage').default;
 }
 
@@ -51,13 +52,15 @@ export type ShoppingRow = {
 const KEY = 'shopping:v2';
 const OLD_KEY = 'shopping:v1';
 
+// Throws if the saved list can't be read, so the app doesn't save an empty list over it.
 export async function loadShopping(): Promise<ShoppingEntry[]> {
+  const raw = await storage().getItem(KEY);
+  if (raw != null) {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) throw new Error('The saved shopping list is damaged.');
+    return parsed;
+  }
   try {
-    const raw = await storage().getItem(KEY);
-    if (raw != null) {
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
-    }
     // The first list only kept the text of each line: read the amounts out of it.
     const old = JSON.parse((await storage().getItem(OLD_KEY)) ?? '[]');
     if (!Array.isArray(old)) return [];

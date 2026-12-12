@@ -61,8 +61,10 @@ alone and the recipe screen says why. Listening only works in the installed app,
   and similar) and blog home pages are searched for the link matching the dish. The page used is shown on
   the recipe.
 - If the video can't be sent, the app falls back to on-device listening plus six stills.
-- Recipes that fail are retried automatically each time the app starts. Editing the post text by hand is
-  still possible, tucked away under "Something wrong?".
+- Recipes that fail are retried automatically when you open or come back to the app: up to 3 more times,
+  waiting at least 1 minute, then 10 minutes, then an hour between tries. Failures that would only fail again
+  (not a recipe, an API key that isn't accepted, Gemini's free limit used up) aren't retried by themselves; tap
+  Try again on the recipe. Editing the post text by hand is still possible, tucked away under "Something wrong?".
 - Every amount is metric: g / kg, ml / l, cm and °C (tsp and tbsp for small amounts). Recipes made before
   this are converted once, in the background.
 
@@ -151,6 +153,9 @@ Settings → Backup. Recipes live on the phone, so back them up:
 - **Restore from a backup** adds back any recipes from a backup file that aren't in the app. Nothing is replaced.
 API keys are never put in a backup; paste them again on a new phone.
 
+If the app can't read the recipes saved on the phone, it says so and saves nothing over them (and makes no auto
+backup) until they load. Restoring a backup then keeps the unreadable copy aside on the phone.
+
 ## Ingredient swaps
 
 - Gemini suggests 1 to 3 swaps for ingredients you might not have (oils, butter, dairy, flours, sugars, herbs and so on), with a note on how the result changes, e.g. "3 tbsp olive oil: same result, a little lighter".
@@ -178,8 +183,9 @@ storage and only sent to their own company. Claude is called through Anthropic's
 structured outputs, so its answers always match the recipe format.
 
 If the phone can't reach the AI (Android often cuts the internet for apps in the background), the app
-waits until it's open again and retries, and any recipe that still failed is retried every time you come
-back to the app. On Samsung phones, setting **Settings → Apps → Recipe Reels → Battery** to
+waits until it's open again and retries, and a recipe that still failed is retried when you come back to the
+app, within the limits above. Every request to a site or an AI has a time limit, so a stalled connection ends in
+an error you can retry instead of a recipe that never finishes. On Samsung phones, setting **Settings → Apps → Recipe Reels → Battery** to
 **Unrestricted** lets recipes finish while you're in another app.
 
 ## Run it

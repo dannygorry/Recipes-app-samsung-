@@ -15,6 +15,8 @@ export type Recipe = {
   transcript?: string; // what's said in the video, from on-device speech recognition
   transcriptNote?: string; // why there's no transcript, if listening failed
   progress?: string; // current step while processing
+  attempts?: number; // failed tries since the user last asked for one (see retry.ts); missing on older recipes
+  nextRetryAt?: number; // when the app tries again by itself; missing: it waits for the user
   author?: string;
   thumbnailUrl?: string;
   tags?: string[]; // lowercase, e.g. "dinner", "italian", "chicken"
@@ -41,21 +43,37 @@ export type Recipe = {
 
 const KEY = 'recipes:v1';
 
+// The saved recipes couldn't be read. The app must not save over them: an empty list would replace the book.
+export class LoadError extends Error {}
+
+// Throws LoadError if the saved recipes can't be read or aren't a list.
 export async function loadRecipes(): Promise<Recipe[]> {
-  const raw = await AsyncStorage.getItem(KEY);
-  if (!raw) return [];
+  let raw: string | null;
   try {
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    // A recipe still 'processing' when the app closed was interrupted.
-    return parsed.map((r: Recipe) =>
-      r.status === 'processing'
-        ? { ...r, status: 'error', error: 'Interrupted. Open it and tap Make recipe.', progress: undefined }
-        : r,
-    );
+    raw = await AsyncStorage.getItem(KEY);
   } catch {
-    return [];
+    throw new LoadError("Couldn't read your saved recipes.");
   }
+  if (!raw) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new LoadError('Your saved recipes are damaged.');
+  }
+  if (!Array.isArray(parsed)) throw new LoadError('Your saved recipes are damaged.');
+  // A recipe still 'processing' when the app closed was interrupted.
+  return parsed.map((r: Recipe) =>
+    r.status === 'processing'
+      ? { ...r, status: 'error', error: 'Interrupted. Open it and tap Make recipe.', progress: undefined }
+      : r,
+  );
+}
+
+// Keeps a copy of the saved recipes under another name, so restoring a backup over unreadable data can be undone.
+export async function setAsideSavedRecipes(): Promise<void> {
+  const raw = await AsyncStorage.getItem(KEY);
+  if (raw) await AsyncStorage.setItem(`${KEY}:set-aside-${Date.now()}`, raw);
 }
 
 export async function saveRecipes(recipes: Recipe[]): Promise<void> {

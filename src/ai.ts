@@ -3,6 +3,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import * as z from 'zod/v4';
+import { AI_TIMEOUT_MS, fetchWithTimeout, PAGE_TIMEOUT_MS, TimeoutError } from './net';
 import type { AI, Provider } from './settings';
 import { CATEGORIES, type ParsedLine } from './shopping';
 
@@ -145,7 +146,16 @@ clearly belongs to each. Within one part, never list the same ingredient twice: 
 ${METRIC_RULES}
 ${SWAP_GUIDE}`;
 
-export class RecipeError extends Error {}
+// `retryable`: false when trying again would fail the same way (not a recipe, a key that isn't accepted,
+// a used-up limit), so the app doesn't retry it by itself.
+export class RecipeError extends Error {
+  constructor(
+    message: string,
+    readonly retryable = true,
+  ) {
+    super(message);
+  }
+}
 
 type Frame = { base64: string; timeMs?: number; mediaType: string };
 export type GeminiVideo = { name: string; uri: string; mimeType: string };
@@ -215,7 +225,7 @@ export async function extractRecipe(
   ];
   const post_ = await generate(ai, SYSTEM, parts, PostSchema, 'medium');
   const recipes = post_.recipes.filter((r) => r.title?.trim() && r.ingredients.length + r.steps.length > 0);
-  if (!post_.isRecipe || !recipes.length) throw new RecipeError("This post doesn't look like a recipe.");
+  if (!post_.isRecipe || !recipes.length) throw new RecipeError("This post doesn't look like a recipe.", false);
   return recipes.slice(0, MAX_RECIPES_PER_POST).map((out) => ({
     ...out,
     photoFrame: out.photoFrame != null && out.photoFrame >= 0 && out.photoFrame < frames.length ? out.photoFrame : null,
@@ -454,7 +464,7 @@ async function generate<T extends z.ZodType>(
 
 // Tries each AI in turn (the order chosen in Settings) until one works.
 export async function withEachAI<T>(ais: AI[], fn: (ai: AI) => Promise<T>): Promise<T> {
-  if (!ais.length) throw new RecipeError('Add an AI key in Settings first.');
+  if (!ais.length) throw new RecipeError('Add an AI key in Settings first.', false);
   let last: unknown;
   for (const ai of ais) {
     try {
@@ -507,7 +517,7 @@ async function generateClaude<T extends z.ZodType>(
   } catch (e) {
     throw claudeError(e);
   }
-  if (response.stop_reason === 'refusal') throw new RecipeError('Claude declined to process this post.');
+  if (response.stop_reason === 'refusal') throw new RecipeError('Claude declined to process this post.', false);
   if (response.stop_reason === 'max_tokens') throw new RecipeError('Claude ran out of room writing the recipe. Try again.');
   if (response.parsed_output == null) throw new RecipeError('Claude did not return a recipe. Try again.');
   return response.parsed_output as z.infer<T>;
@@ -515,15 +525,15 @@ async function generateClaude<T extends z.ZodType>(
 
 function claudeError(e: unknown): RecipeError {
   if (e instanceof RecipeError) return e;
-  if (e instanceof Anthropic.AuthenticationError) return new RecipeError('Your Claude API key was not accepted. Check it in Settings.');
-  if (e instanceof Anthropic.PermissionDeniedError) return new RecipeError("Your Claude API key isn't allowed to use Claude Haiku.");
+  if (e instanceof Anthropic.AuthenticationError) return new RecipeError('Your Claude API key was not accepted. Check it in Settings.', false);
+  if (e instanceof Anthropic.PermissionDeniedError) return new RecipeError("Your Claude API key isn't allowed to use Claude Haiku.", false);
   if (e instanceof Anthropic.RateLimitError) return new RecipeError('Claude is getting too many requests. Try again in a minute.');
   if (e instanceof Anthropic.APIConnectionError) {
     return new RecipeError("Could not reach Claude. It'll try again when you next open the app.");
   }
   if (e instanceof Anthropic.InternalServerError) return new RecipeError('Claude is busy right now. Try again in a minute.');
   if (e instanceof Anthropic.BadRequestError && /credit balance/i.test(e.message)) {
-    return new RecipeError('Your Claude credit has run out. Add more at platform.claude.com.');
+    return new RecipeError('Your Claude credit has run out. Add more at platform.claude.com.', false);
   }
   if (e instanceof Anthropic.APIError) return new RecipeError(`Claude returned an error (${e.status}): ${e.message}`);
   if (e instanceof Anthropic.AnthropicError) return new RecipeError('Claude returned a recipe the app could not read. Try again.');
@@ -553,15 +563,15 @@ async function generateGemini<T extends z.ZodType>(apiKey: string, system: strin
     }
   }
   const data: any = await res.json().catch(() => null);
-  if (!res.ok) throw new RecipeError(errorMessage(res.status, data));
+  if (!res.ok) throw geminiError(res.status, data);
 
-  if (data?.promptFeedback?.blockReason) throw new RecipeError('Gemini declined to process this post.');
+  if (data?.promptFeedback?.blockReason) throw new RecipeError('Gemini declined to process this post.', false);
   const candidate = data?.candidates?.[0];
   const text = (candidate?.content?.parts ?? [])
     .map((p: any) => (typeof p?.text === 'string' && !p.thought ? p.text : ''))
     .join('');
   if (candidate?.finishReason === 'SAFETY' || candidate?.finishReason === 'PROHIBITED_CONTENT') {
-    throw new RecipeError('Gemini declined to process this post.');
+    throw new RecipeError('Gemini declined to process this post.', false);
   }
   if (!text) throw new RecipeError('Gemini did not return a recipe. Try again.');
 
@@ -606,11 +616,11 @@ async function call(apiKey: string, modelId: string, body: string): Promise<Resp
   for (let attempt = 0; attempt < NETWORK_TRIES; attempt++) {
     if (attempt > 0) await waitForNetwork();
     try {
-      const res = await fetch(`${API}/models/${modelId}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        body,
-      });
+      const res = await fetchWithTimeout(
+        `${API}/models/${modelId}:generateContent`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body },
+        AI_TIMEOUT_MS,
+      );
       // Overloaded: worth another go after a pause.
       if ((res.status === 503 || res.status === 500) && attempt < NETWORK_TRIES - 1) {
         await new Promise((r) => setTimeout(r, 4000 * (attempt + 1)));
@@ -618,6 +628,8 @@ async function call(apiKey: string, modelId: string, body: string): Promise<Resp
       }
       return res;
     } catch (e) {
+      // A request that ran out of time isn't sent again straight away: it would likely take as long.
+      if (e instanceof TimeoutError) throw new RecipeError("Gemini took too long to answer. It'll try again later.");
       last = e;
     }
   }
@@ -628,7 +640,7 @@ async function call(apiKey: string, modelId: string, body: string): Promise<Resp
 // Asks which models this key can use, and picks the newest general Flash model.
 async function pickModel(apiKey: string): Promise<string | null> {
   try {
-    const res = await fetch(`${API}/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey } });
+    const res = await fetchWithTimeout(`${API}/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey } }, PAGE_TIMEOUT_MS);
     if (!res.ok) return null;
     const data: any = await res.json();
     return chooseFlashModel(data?.models ?? []);
@@ -647,20 +659,23 @@ export function chooseFlashModel(models: { name?: string; supportedGenerationMet
   return ids.sort((a, b) => version(b) - version(a))[0] ?? null;
 }
 
-function errorMessage(status: number, data: any): string {
+function geminiError(status: number, data: any): RecipeError {
   const reason: string = data?.error?.status ?? '';
   const message: string = data?.error?.message ?? '';
   if (/api key not valid|API_KEY_INVALID/i.test(message) || status === 401 || (status === 403 && /key/i.test(message))) {
-    return 'Your Gemini API key was not accepted. Check it in Settings.';
+    return new RecipeError('Your Gemini API key was not accepted. Check it in Settings.', false);
   }
   if (status === 429 || reason === 'RESOURCE_EXHAUSTED') {
-    return "You've reached Gemini's free limit for now. Try again in a minute, or tomorrow if it keeps happening.";
+    return new RecipeError(
+      "You've reached Gemini's free limit for now. Try again in a minute, or tomorrow if it keeps happening.",
+      false,
+    );
   }
-  if (status === 503 || status === 500) return 'Gemini is busy right now. Try again in a minute.';
+  if (status === 503 || status === 500) return new RecipeError('Gemini is busy right now. Try again in a minute.');
   if (/location is not supported|FAILED_PRECONDITION/i.test(message + reason)) {
-    return "Gemini's free tier isn't available in your country.";
+    return new RecipeError("Gemini's free tier isn't available in your country.", false);
   }
-  return `Gemini returned an error (${status})${message ? `: ${message}` : ''}`;
+  return new RecipeError(`Gemini returned an error (${status})${message ? `: ${message}` : ''}`);
 }
 
 // Gemini reads a subset of OpenAPI schemas: no "anyOf", "additionalProperties" or "$schema",

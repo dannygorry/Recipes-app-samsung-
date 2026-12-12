@@ -3,6 +3,7 @@
 import type { File } from 'expo-file-system';
 import { FileSystemUploadType, uploadAsync } from 'expo-file-system/legacy';
 import { API, withNetworkRetry, type GeminiVideo } from './ai';
+import { fetchWithTimeout, PAGE_TIMEOUT_MS } from './net';
 
 const UPLOAD = 'https://generativelanguage.googleapis.com/upload/v1beta/files';
 const MAX_UPLOAD_BYTES = 150 * 1024 * 1024;
@@ -16,7 +17,7 @@ export async function uploadVideo(apiKey: string, video: File, onStep?: (s: stri
   if (size > MAX_UPLOAD_BYTES) throw new UploadError('The video is too large to send.');
 
   // 1. Ask for an upload address.
-  const start = await withNetworkRetry(() => fetch(UPLOAD, {
+  const start = await withNetworkRetry(() => fetchWithTimeout(UPLOAD, {
     method: 'POST',
     headers: {
       'x-goog-api-key': apiKey,
@@ -27,7 +28,7 @@ export async function uploadVideo(apiKey: string, video: File, onStep?: (s: stri
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({ file: { display_name: `recipe-video-${Date.now()}` } }),
-  }));
+  }, PAGE_TIMEOUT_MS));
   const uploadUrl = start.headers.get('x-goog-upload-url');
   if (!start.ok || !uploadUrl) throw new UploadError(`Gemini didn't accept the upload (${start.status}).`);
 
@@ -56,7 +57,9 @@ export async function uploadVideo(apiKey: string, video: File, onStep?: (s: stri
       throw new UploadError('Gemini took too long to process the video.');
     }
     await new Promise((r) => setTimeout(r, 2000));
-    const res = await fetch(`${API}/${file.name}`, { headers: { 'x-goog-api-key': apiKey } }).catch(() => null);
+    const res = await fetchWithTimeout(`${API}/${file.name}`, { headers: { 'x-goog-api-key': apiKey } }, PAGE_TIMEOUT_MS).catch(
+      () => null,
+    );
     if (res?.ok) file = await res.json();
   }
   if (file.state && file.state !== 'ACTIVE') {
@@ -68,5 +71,7 @@ export async function uploadVideo(apiKey: string, video: File, onStep?: (s: stri
 
 // Removes the uploaded copy from Google's side. Fire and forget.
 export function deleteVideo(apiKey: string, name: string): void {
-  fetch(`${API}/${name}`, { method: 'DELETE', headers: { 'x-goog-api-key': apiKey } }).catch(() => {});
+  fetchWithTimeout(`${API}/${name}`, { method: 'DELETE', headers: { 'x-goog-api-key': apiKey } }, PAGE_TIMEOUT_MS).catch(
+    () => {},
+  );
 }

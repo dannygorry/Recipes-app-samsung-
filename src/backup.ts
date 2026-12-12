@@ -23,6 +23,7 @@ export type BackupFile = {
 export type BackupStatus = { folderUri: string | null; folderName: string | null; lastAt: number | null };
 
 function fs(): typeof import('expo-file-system') {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when needed, on purpose
   return require('expo-file-system');
 }
 
@@ -128,6 +129,7 @@ export async function shareBackup(json: string): Promise<void> {
   if (file.exists) file.delete();
   file.create();
   await file.write(json);
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded only when needed, on purpose
   const Sharing: typeof import('expo-sharing') = require('expo-sharing');
   await Sharing.shareAsync(file.uri, { mimeType: 'application/json', dialogTitle: 'Save your backup' });
   await setLast(Date.now());
@@ -179,8 +181,8 @@ export async function stopAutoBackup(): Promise<void> {
   await AsyncStorage.removeItem(FOLDER_KEY);
 }
 
-// Saves the backup in the chosen folder, if there is one. Writes a new file first and only then replaces the
-// old one, so a failure halfway never leaves you with a broken backup.
+// Saves the backup in the chosen folder, if there is one. Writes a new file first and only removes older copies
+// once it's complete, so a failure halfway never leaves the folder without a full backup.
 export async function autoBackup(make: () => Promise<string>): Promise<boolean> {
   const folderUri = await AsyncStorage.getItem(FOLDER_KEY);
   if (!folderUri) return false;
@@ -191,17 +193,27 @@ export async function autoBackup(make: () => Promise<string>): Promise<boolean> 
 async function writeToFolder(folderUri: string, json: string): Promise<void> {
   const { Directory, File } = fs();
   const dir = new Directory(folderUri);
-  const items = dir.list();
   const isFile = (x: unknown): x is InstanceType<typeof File> => x instanceof File;
-  const old = items.filter(isFile).filter((f) => f.name === BACKUP_NAME);
-  for (const f of items.filter(isFile).filter((f) => f.name.startsWith('Recipe Reels backup (saving)'))) {
+  // The backup file and any "(saving)" copies left by earlier runs (folders that can't rename keep those).
+  const older = dir
+    .list()
+    .filter(isFile)
+    .filter((f) => f.name === BACKUP_NAME || f.name.startsWith('Recipe Reels backup (saving)'));
+  const fresh = dir.createFile('Recipe Reels backup (saving).json', 'application/json');
+  try {
+    await fresh.write(json);
+  } catch (e) {
+    try {
+      fresh.delete();
+    } catch {}
+    throw e;
+  }
+  // The new copy is complete: only now remove the older ones.
+  for (const f of older) {
     try {
       f.delete();
     } catch {}
   }
-  const fresh = dir.createFile('Recipe Reels backup (saving).json', 'application/json');
-  await fresh.write(json);
-  for (const f of old) f.delete();
   try {
     fresh.rename(BACKUP_NAME);
   } catch {
