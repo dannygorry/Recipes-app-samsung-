@@ -4,7 +4,8 @@
 // - Restore reads a backup file and adds back whatever isn't already in the app.
 // API keys are never in a backup.
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { ShoppingEntry } from './shopping';
+import * as z from 'zod/v4';
+import { CATEGORIES, type ShoppingEntry } from './shopping';
 import type { Recipe } from './storage';
 
 export const BACKUP_NAME = 'Recipe Reels backup.json';
@@ -59,27 +60,73 @@ export async function makeBackup(recipes: Recipe[], shopping: ShoppingEntry[]): 
   return JSON.stringify(file);
 }
 
-export function readBackup(text: string): BackupFile {
+// What a backup must hold for each recipe and shopping item. Anything else in them is kept as it is.
+const str = z.string();
+const strList = z.array(z.string());
+const RecipeEntry = z.looseObject({
+  id: str,
+  url: str,
+  source: z.enum(['TikTok', 'Instagram', 'Other']),
+  addedAt: z.number(),
+  status: z.enum(['processing', 'ready', 'needs-caption', 'needs-key', 'error']).optional(),
+  tags: strList.optional(),
+  photoUri: str.optional(),
+  groupId: str.optional(),
+  groupIndex: z.number().optional(),
+  scale: z.number().positive().optional(),
+  recipe: z.looseObject({ title: str, ingredients: strList, steps: strList }).optional(),
+});
+// Only the name is needed to put an item back on the list; anything missing or unknown gets a plain default.
+const ShoppingItem = z
+  .looseObject({
+    id: str,
+    name: str,
+    line: str.optional(),
+    amount: z.number().nullable().catch(null),
+    unit: str.nullable().catch(null),
+    category: z.enum(CATEGORIES).catch('Other'),
+    checked: z.boolean().catch(false),
+    addedAt: z.number().catch(0),
+  })
+  .transform((i) => ({ ...i, line: i.line ?? i.name }));
+const BackupShape = z.object({
+  app: z.literal('recipe-reels'),
+  version: z.number(),
+  savedAt: z.number().optional(),
+  recipes: z.array(z.unknown()),
+  shopping: z.array(z.unknown()).optional(),
+  photos: z.record(z.string(), z.unknown()).optional(),
+});
+
+// Reads a backup file. Recipes and items that aren't whole (e.g. the file was edited by hand) are left out and
+// counted in `skipped`, so one bad entry doesn't stop the rest coming back.
+export function readBackup(text: string): BackupFile & { skipped: number } {
   let data: unknown;
   try {
     data = JSON.parse(text);
   } catch {
     throw new Error("That file isn't a Recipe Reels backup.");
   }
-  const b = data as Partial<BackupFile>;
-  if (b?.app !== 'recipe-reels' || !Array.isArray(b.recipes)) throw new Error("That file isn't a Recipe Reels backup.");
-  return {
-    app: 'recipe-reels',
-    version: 1,
-    savedAt: typeof b.savedAt === 'number' ? b.savedAt : 0,
-    recipes: b.recipes.filter((r) => r && typeof r.id === 'string' && typeof r.url === 'string'),
-    shopping: Array.isArray(b.shopping) ? b.shopping.filter((i) => i && typeof i.id === 'string') : [],
-    photos: b.photos && typeof b.photos === 'object' ? b.photos : {},
-  };
+  const b = BackupShape.safeParse(data);
+  if (!b.success) throw new Error("That file isn't a Recipe Reels backup.");
+  if (b.data.version > 1) throw new Error('That backup was made by a newer version of the app. Update the app first.');
+  let skipped = 0;
+  const keep = <T>(schema: z.ZodType<T>, list: unknown[]): T[] =>
+    list.flatMap((x) => {
+      const r = schema.safeParse(x);
+      if (!r.success) skipped++;
+      return r.success ? [r.data] : [];
+    });
+  const recipes = keep(RecipeEntry, b.data.recipes) as Recipe[];
+  const shopping = keep(ShoppingItem, b.data.shopping ?? []) as ShoppingEntry[];
+  const photos: Record<string, string> = {};
+  for (const [id, data] of Object.entries(b.data.photos ?? {})) if (typeof data === 'string') photos[id] = data;
+  return { app: 'recipe-reels', version: 1, savedAt: b.data.savedAt ?? 0, recipes, shopping, photos, skipped };
 }
 
 // What restoring would add: recipes not already in the app (same id or same link) and shopping items not
-// already on the list. Nothing in the app is changed or removed.
+// already on the list. Nothing in the app is changed or removed. Every dish from a video with several shares
+// its link, so a video already in the app is skipped whole: its dishes aren't added twice.
 export function planRestore(
   backup: BackupFile,
   recipes: Recipe[],

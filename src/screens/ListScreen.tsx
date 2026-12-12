@@ -258,6 +258,8 @@ function RecipeCard({
   const title = recipe.recipe?.title ?? (busy ? 'New recipe' : (recipe.author ?? 'Untitled'));
   return (
     <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[title, recipe.source, busy ? 'being made' : status].filter(Boolean).join(', ')}
       onPress={() => {
         tap();
         onPress();

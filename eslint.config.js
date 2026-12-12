@@ -13,4 +13,8 @@ module.exports = defineConfig([
       'react/no-unescaped-entities': 'off',
     },
   },
+  {
+    files: ['jest.setup.js'],
+    languageOptions: { globals: { jest: 'readonly' } },
+  },
 ]);

@@ -2,7 +2,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import type { ComponentProps, ReactNode } from 'react';
+import { useState, type ComponentProps, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -28,11 +28,13 @@ export function Icon({ name, size = 22, color }: { name: IconName; size?: number
   return <Ionicons name={name} size={size} color={color ?? c.text} />;
 }
 
-// Big italic condensed headline, always uppercase.
+// Big italic condensed headline, always uppercase. Already large, so it grows less with the phone's text size,
+// keeping long titles on screen.
 export function Display({ size = 40, style, children, ...rest }: TextProps & { size?: number }) {
   const { c } = useTheme();
   return (
     <Text
+      maxFontSizeMultiplier={size >= 30 ? 1.3 : 1.6}
       {...rest}
       style={[
         { fontFamily: fonts.display, fontSize: size, lineHeight: size * 0.95, color: c.text, textTransform: 'uppercase' },
@@ -95,6 +97,9 @@ export function Button({ title, onPress, icon, variant = 'primary', disabled, st
   return (
     <Pressable
       disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      accessibilityState={{ disabled: !!disabled }}
       onPress={() => {
         tap();
         onPress();
@@ -128,6 +133,7 @@ export function IconButton({
   const { c } = useTheme();
   return (
     <Pressable
+      accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={8}
       onPress={() => {
@@ -152,6 +158,9 @@ export function Chip({ title, selected, onPress }: { title: string; selected: bo
   const { c } = useTheme();
   return (
     <Pressable
+      accessibilityRole="togglebutton"
+      accessibilityLabel={title}
+      accessibilityState={{ selected }}
       onPress={() => {
         tap();
         onPress();
@@ -172,12 +181,14 @@ export function Card({ children, style }: { children: ReactNode; style?: StylePr
 }
 
 // Thumbnail with a neutral placeholder when there's no image.
+// Links to the post's own thumbnail stop working after a while; then the placeholder shows instead.
 export function Thumb({ uri, style, iconSize = 40 }: { uri?: string; style?: StyleProp<ViewStyle>; iconSize?: number }) {
   const { c } = useTheme();
+  const [failed, setFailed] = useState<string | null>(null); // the uri that didn't load
   return (
     <View style={[{ backgroundColor: c.surfaceAlt, overflow: 'hidden' }, style]}>
-      {uri ? (
-        <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+      {uri && failed !== uri ? (
+        <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" onError={() => setFailed(uri)} />
       ) : (
         <View style={[StyleSheet.absoluteFill, styles.center]}>
           <Ionicons name="restaurant-outline" size={iconSize} color={c.textFaint} />

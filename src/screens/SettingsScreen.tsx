@@ -244,7 +244,10 @@ function BackupCard({
       );
       if (!ok) return null;
       await onRestore(await restorePhotos(plan.recipes, backup.photos), plan.shopping);
-      return `Restored ${plan.recipes.length} recipe${plan.recipes.length === 1 ? '' : 's'}.`;
+      const restored = `Restored ${plan.recipes.length} recipe${plan.recipes.length === 1 ? '' : 's'}.`;
+      return backup.skipped
+        ? `${restored} ${backup.skipped} damaged entr${backup.skipped === 1 ? 'y was' : 'ies were'} left out.`
+        : restored;
     });
 
   return (

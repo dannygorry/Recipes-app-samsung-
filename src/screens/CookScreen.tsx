@@ -44,26 +44,29 @@ export function CookScreen({ recipe, scale, onClose }: { recipe: Recipe; scale: 
   const [page, setPage] = useState(0);
   const [have, setHave] = useState<Set<number>>(new Set());
   const [timers, setTimers] = useState<Timer[]>([]);
-  const [now, setNow] = useState(Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const list = useRef<FlatList<number>>(null);
-  const timersRef = useRef(timers);
-  timersRef.current = timers;
+  const timersRef = useRef(timers); // for the clock, leaving and closing
+  useEffect(() => {
+    timersRef.current = timers;
+  }, [timers]);
 
-  // Tick while a timer runs.
+  // Tick while a timer runs. Finished timers buzz until you tap them.
   const running = timers.some((t) => t.endAt !== null && !t.done);
   useEffect(() => {
     if (!running) return;
-    const id = setInterval(() => setNow(Date.now()), 250);
+    const id = setInterval(() => {
+      const t = Date.now();
+      setNow(t);
+      const finished = new Set(
+        timersRef.current.filter((x) => x.endAt !== null && !x.done && x.endAt <= t).map((x) => x.id),
+      );
+      if (!finished.size) return;
+      setTimers((prev) => prev.map((x) => (finished.has(x.id) ? { ...x, done: true, endAt: null, left: 0 } : x)));
+      Vibration.vibrate(ALARM, true);
+    }, 250);
     return () => clearInterval(id);
   }, [running]);
-
-  // Finished timers buzz until you tap them.
-  useEffect(() => {
-    const finished = timers.filter((t) => t.endAt !== null && !t.done && t.endAt <= now);
-    if (!finished.length) return;
-    setTimers((prev) => prev.map((t) => (finished.some((f) => f.id === t.id) ? { ...t, done: true, endAt: null, left: 0 } : t)));
-    Vibration.vibrate(ALARM, true);
-  }, [now, timers]);
   const ringing = timers.some((t) => t.done);
   useEffect(() => {
     if (!ringing) Vibration.cancel();
@@ -123,16 +126,17 @@ export function CookScreen({ recipe, scale, onClose }: { recipe: Recipe; scale: 
     });
   }
 
-  async function togglePause(t: Timer) {
+  // `at`: when the button was tapped.
+  async function togglePause(t: Timer, at: number) {
     tap();
     if (t.endAt !== null) {
       cancelTimerAlert(t.alertId);
-      const left = Math.max(1, (t.endAt - Date.now()) / 1000);
+      const left = Math.max(1, (t.endAt - at) / 1000);
       setTimers((prev) => prev.map((x) => (x.id === t.id ? { ...x, endAt: null, left, alertId: null } : x)));
     } else {
-      const endAt = Date.now() + t.left * 1000;
+      const endAt = at + t.left * 1000;
       setTimers((prev) => prev.map((x) => (x.id === t.id ? { ...x, endAt } : x)));
-      setNow(Date.now());
+      setNow(at);
       const alertId = await scheduleTimerAlert(t.left, `${t.label} timer done`, `Step ${t.step} of ${r.title}`);
       setTimers((prev) => prev.map((x) => (x.id === t.id && x.endAt === endAt ? { ...x, alertId } : x)));
     }
@@ -269,7 +273,10 @@ export function CookScreen({ recipe, scale, onClose }: { recipe: Recipe; scale: 
                 ]}
               >
                 <Pressable
-                  onPress={() => (t.done ? removeTimer(t) : togglePause(t))}
+                  onPress={() => {
+                    if (t.done) removeTimer(t);
+                    else togglePause(t, Date.now());
+                  }}
                   style={styles.timerMain}
                   accessibilityLabel={t.done ? 'Stop alarm' : t.endAt !== null ? 'Pause timer' : 'Resume timer'}
                 >

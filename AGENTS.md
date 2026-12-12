@@ -15,19 +15,29 @@ Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
 ```bash
 npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
 npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
+npm run lint                # lint (expo lint)
+npm run typecheck           # tsc --noEmit
+npm test                    # Jest unit tests (jest-expo), in src/__tests__/
 npx expo-doctor             # diagnose dependency and config issues
 npx expo install --fix      # fix incompatible package versions
 ```
 
-Run lint and typecheck before declaring any task done.
+Run lint, typecheck and tests before declaring any task done.
 
 ## Navigation & Routing
 
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
+This app does not use Expo Router. It shows one screen at a time, chosen by a `Screen` value held in `App.tsx`:
+
+- `src/navigation.ts` defines the `Screen` type and the Android back-button behaviour.
+- `App.tsx` switches between the screens in `src/screens/` and passes each one its data and callbacks.
+- To add a screen, add a case to `Screen`, render it in `App.tsx`, and decide what the back button does.
+
+Keep state and side effects out of `App.tsx` where a module fits better:
+
+- `src/useSavedBook.ts`: loading and saving recipes and the shopping list, auto backup and restore.
+- `src/import/pipeline.ts`: making a recipe from a link (post, video, AI). Plain functions that work on a `Book`.
+- `src/import/useRecipeMaker.ts`: starting recipes, the in-flight guard and automatic retries.
+- `src/migrations.ts`: background clean-ups for recipes saved by older versions.
 
 ## Building with EAS
 

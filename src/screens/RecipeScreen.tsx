@@ -1,12 +1,10 @@
 import { StatusBar } from 'expo-status-bar';
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, TextInput, View, useWindowDimensions } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Swap } from '../ai';
-import { canUseInstagramLogin, isInstagramConnected } from '../instagram';
 import { baseServings, countedWords, scaleIngredient, scaleServings, scaleStep } from '../scale';
-import { normalizeTag } from '../search';
 import type { Recipe } from '../storage';
 import { fonts, radius, useTheme } from '../theme';
 import {
@@ -25,6 +23,8 @@ import {
   Thumb,
 } from '../ui';
 import { statusLabel } from './ListScreen';
+import { IngredientList } from './recipe/IngredientList';
+import { hostOf, InstagramHelp, Servings, Stat, Tags } from './recipe/RecipeParts';
 
 type Props = {
   recipe: Recipe;
@@ -88,7 +88,6 @@ export function RecipeScreen({
   const [showManual, setShowManual] = useState(false);
   const [checked, setChecked] = useState<Set<number>>(new Set());
   const [pastHero, setPastHero] = useState(false);
-  const [openSwap, setOpenSwap] = useState<number | null>(null);
   const [chosen, setChosen] = useState<Record<number, string>>({}); // ingredient index -> swap in use
   const [findingSwaps, setFindingSwaps] = useState(false);
   const [swapError, setSwapError] = useState<string | null>(null);
@@ -97,11 +96,12 @@ export function RecipeScreen({
 
   // Swaps point at ingredient positions, so forget them when the recipe is remade.
   const ingredientsKey = recipe.recipe?.ingredients.join('\n');
-  useEffect(() => {
+  const [shownIngredients, setShownIngredients] = useState(ingredientsKey);
+  if (shownIngredients !== ingredientsKey) {
+    setShownIngredients(ingredientsKey);
     setChosen({});
-    setOpenSwap(null);
     setAddedToList(null);
-  }, [ingredientsKey]);
+  }
 
   function addToList() {
     const lines = (recipe.recipe?.ingredients ?? [])
@@ -126,8 +126,13 @@ export function RecipeScreen({
       setFindingSwaps(false);
     }
   }
-  useEffect(() => setCaption(recipe.caption ?? ''), [recipe.caption]);
-  useEffect(() => setChecked(new Set()), [recipe.id]);
+  // A new caption from the post (e.g. after Make it again) replaces what's in the box. The screen is remounted
+  // for another recipe (see App), so ticks never carry over.
+  const [shownCaption, setShownCaption] = useState(recipe.caption);
+  if (shownCaption !== recipe.caption) {
+    setShownCaption(recipe.caption);
+    setCaption(recipe.caption ?? '');
+  }
 
   const r = recipe.recipe;
   const base = baseServings(r?.servings);
@@ -282,112 +287,22 @@ export function RecipeScreen({
                 />
               )}
               {swapError && <Body style={{ color: c.danger, fontSize: 14, marginTop: 8 }}>{swapError}</Body>}
-              {r.ingredients.map((original, i) => {
-                const done = checked.has(i);
-                const swap = r.swaps?.find((x) => x.ingredient === i);
-                const item = scaleIngredient(chosen[i] ?? original, scale);
-                const open = openSwap === i;
-                const part = r.sections?.find((s) => s.firstIngredient === i);
-                return (
-                  <Fragment key={i}>
-                    {part && (
-                      <Label style={[styles.partTitle, { color: c.textMuted }]} accessibilityRole="header">
-                        {part.title}
-                      </Label>
-                    )}
-                    <View style={[styles.ingredientBlock, { borderBottomColor: c.border }]}>
-                      <View style={styles.ingredientRow}>
-                        <Pressable
-                          onPress={() => toggle(i)}
-                          style={styles.ingredient}
-                          accessibilityRole="checkbox"
-                          accessibilityState={{ checked: done }}
-                        >
-                          <View
-                            style={[
-                              styles.check,
-                              {
-                                borderColor: done ? c.inverse : c.textFaint,
-                                backgroundColor: done ? c.inverse : 'transparent',
-                              },
-                            ]}
-                          >
-                            {done && <Icon name="checkmark" size={16} color={c.onInverse} />}
-                          </View>
-                          <View style={{ flex: 1 }}>
-                            <Body
-                              style={{
-                                color: done ? c.textFaint : c.text,
-                                textDecorationLine: done ? 'line-through' : 'none',
-                              }}
-                            >
-                              {item}
-                            </Body>
-                            {chosen[i] && (
-                              <Body muted style={{ fontSize: 13, marginTop: 2 }}>
-                                Instead of {original}
-                              </Body>
-                            )}
-                          </View>
-                        </Pressable>
-                        {swap && (
-                          <Pressable
-                            onPress={() => {
-                              tap();
-                              setOpenSwap(open ? null : i);
-                            }}
-                            hitSlop={8}
-                            style={[
-                              styles.swapButton,
-                              open || chosen[i]
-                                ? { backgroundColor: c.inverse, borderColor: c.inverse }
-                                : { borderColor: c.border },
-                            ]}
-                            accessibilityLabel={`Swaps for ${original}`}
-                          >
-                            <Icon name="swap-horizontal" size={18} color={open || chosen[i] ? c.onInverse : c.text} />
-                          </Pressable>
-                        )}
-                      </View>
-                      {open && swap && (
-                        <View style={[styles.swapList, { backgroundColor: c.surface, borderColor: c.border }]}>
-                          {[{ name: original, note: 'As in the video' }, ...swap.alternatives].map((alt, k) => {
-                            const selected = k === 0 ? !chosen[i] : chosen[i] === alt.name;
-                            return (
-                              <Pressable
-                                key={k}
-                                onPress={() => {
-                                  tap();
-                                  setChosen((prev) => {
-                                    const next = { ...prev };
-                                    if (k === 0) delete next[i];
-                                    else next[i] = alt.name;
-                                    return next;
-                                  });
-                                  setOpenSwap(null);
-                                }}
-                                style={[styles.swapOption, k > 0 && { borderTopColor: c.border, borderTopWidth: StyleSheet.hairlineWidth }]}
-                              >
-                                <Icon
-                                  name={selected ? 'radio-button-on' : 'radio-button-off'}
-                                  size={20}
-                                  color={selected ? c.text : c.textFaint}
-                                />
-                                <View style={{ flex: 1 }}>
-                                  <Body style={{ fontFamily: fonts.bodyMedium }}>{alt.name}</Body>
-                                  <Body muted style={{ fontSize: 13, lineHeight: 18, marginTop: 2 }}>
-                                    {alt.note}
-                                  </Body>
-                                </View>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                      )}
-                    </View>
-                  </Fragment>
-                );
-              })}
+              <IngredientList
+                key={ingredientsKey}
+                recipe={r}
+                scale={scale}
+                checked={checked}
+                onToggle={toggle}
+                chosen={chosen}
+                onChoose={(i, name) =>
+                  setChosen((prev) => {
+                    const next = { ...prev };
+                    if (name === null) delete next[i];
+                    else next[i] = name;
+                    return next;
+                  })
+                }
+              />
               {(r.swaps?.length ?? 0) > 0 && (
                 <Body muted style={{ fontSize: 13, marginTop: 10 }}>
                   Tap the swap button next to an ingredient to use something else.
@@ -544,8 +459,6 @@ export function RecipeScreen({
       </KeyboardAwareScrollView>
 
       <StatusBar style={pastHero && !dark ? 'dark' : 'light'} />
-      {/* Floating controls over the hero */}
-      <StatusBar style={pastHero && !dark ? 'dark' : 'light'} />
       {/* Floating controls: over the photo they're glass; once scrolled past it, a solid bar with the title. */}
       <View
         style={[
@@ -570,228 +483,9 @@ export function RecipeScreen({
   );
 }
 
-// Shown when Instagram hid the post. Connecting usually fixes it.
-function InstagramHelp({
-  hasCaption,
-  onConnect,
-  onRetry,
-}: {
-  hasCaption: boolean;
-  onConnect: () => void;
-  onRetry: () => void;
-}) {
-  const [connected, setConnected] = useState<boolean | null>(null);
-  useEffect(() => {
-    isInstagramConnected().then(setConnected);
-  }, []);
-  if (connected === null || !canUseInstagramLogin()) return null;
-  return (
-    <Card style={{ marginTop: 20 }}>
-      <View style={{ flexDirection: 'row', gap: 12 }}>
-        <Icon name="logo-instagram" />
-        <Body style={{ flex: 1, fontSize: 15, lineHeight: 21 }}>
-          {connected
-            ? `Instagram didn't give the ${hasCaption ? 'video' : 'caption'} this time. Try again, or paste the caption below.`
-            : `Instagram hid this post's ${hasCaption ? 'video' : 'caption and video'}. Connect your Instagram once and the app can read Reels you share.`}
-        </Body>
-      </View>
-      {connected ? (
-        <Button title="Try again" icon="refresh" variant="outline" onPress={onRetry} style={{ marginTop: 14 }} />
-      ) : (
-        <Button title="Connect Instagram" icon="logo-instagram" onPress={onConnect} style={{ marginTop: 14 }} />
-      )}
-    </Card>
-  );
-}
-
-// Tap a tag to see every recipe with it; Edit to add or remove tags.
-function Tags({
-  tags,
-  allTags,
-  onChange,
-  onPress,
-}: {
-  tags: string[];
-  allTags: string[];
-  onChange: (tags: string[]) => void;
-  onPress: (tag: string) => void;
-}) {
-  const { c } = useTheme();
-  const [editing, setEditing] = useState(false);
-  const [input, setInput] = useState('');
-  const typed = normalizeTag(input);
-  const suggestions = allTags.filter((t) => !tags.includes(t) && (!typed || t.startsWith(typed))).slice(0, 8);
-
-  function add(tag: string) {
-    const t = normalizeTag(tag);
-    if (t && !tags.includes(t)) onChange([...tags, t]);
-    setInput('');
-  }
-
-  return (
-    <View>
-      <SectionHeader
-        title="Tags"
-        right={
-          <Pressable
-            onPress={() => {
-              tap();
-              if (editing && typed) add(typed);
-              setEditing(!editing);
-            }}
-            hitSlop={10}
-          >
-            <Label>{editing ? 'Done' : tags.length ? 'Edit' : 'Add'}</Label>
-          </Pressable>
-        }
-      />
-      <View style={styles.tagWrap}>
-        {tags.map((t) =>
-          editing ? (
-            <Pressable
-              key={t}
-              onPress={() => {
-                tap();
-                onChange(tags.filter((x) => x !== t));
-              }}
-              style={[styles.tag, { backgroundColor: c.inverse, borderColor: c.inverse }]}
-              accessibilityLabel={`Remove ${t}`}
-            >
-              <Label style={{ color: c.onInverse }}>#{t}</Label>
-              <Icon name="close" size={16} color={c.onInverse} />
-            </Pressable>
-          ) : (
-            <Pressable
-              key={t}
-              onPress={() => {
-                tap();
-                onPress(t);
-              }}
-              style={[styles.tag, { borderColor: c.border }]}
-            >
-              <Label style={{ color: c.text }}>#{t}</Label>
-            </Pressable>
-          ),
-        )}
-        {!editing && tags.length === 0 && (
-          <Body muted style={{ fontSize: 14 }}>
-            No tags yet.
-          </Body>
-        )}
-      </View>
-      {editing && (
-        <>
-          <TextInput
-            style={[styles.tagInput, { backgroundColor: c.surface, borderColor: c.border, color: c.text }]}
-            placeholder="Add a tag, e.g. dinner"
-            placeholderTextColor={c.textFaint}
-            value={input}
-            onChangeText={setInput}
-            onSubmitEditing={() => add(input)}
-            submitBehavior="submit"
-            returnKeyType="done"
-            autoCapitalize="none"
-            autoFocus={tags.length === 0}
-          />
-          {suggestions.length > 0 && (
-            <View style={[styles.tagWrap, { marginTop: 10 }]}>
-              {suggestions.map((t) => (
-                <Pressable
-                  key={t}
-                  onPress={() => {
-                    tap();
-                    add(t);
-                  }}
-                  style={[styles.tag, { borderColor: c.border, borderStyle: 'dashed' }]}
-                >
-                  <Icon name="add" size={16} color={c.textMuted} />
-                  <Label muted>{t}</Label>
-                </Pressable>
-              ))}
-            </View>
-          )}
-        </>
-      )}
-    </View>
-  );
-}
-
-// More or fewer servings: every amount in the ingredients and the method follows.
-// When the recipe says how many it serves you pick a number of servings; otherwise a multiple (½×, 2×...).
-function Servings({ base, scale, onChange }: { base: number | null; scale: number; onChange: (scale: number) => void }) {
-  const { c } = useTheme();
-  const step = base ? 1 / base : 0.5;
-  const min = base ? 1 / base : 0.5;
-  const value = base ? `${+(base * scale).toFixed(1)}` : `×${+scale.toFixed(2)}`;
-  const set = (next: number) => {
-    tap();
-    onChange(Math.round(Math.max(min, Math.min(next, 20)) * 1000) / 1000);
-  };
-  return (
-    <View style={[styles.servings, { borderColor: c.border }]}>
-      <View style={{ flex: 1 }}>
-        <Label style={{ fontSize: 15 }}>{base ? 'Servings' : 'Amount'}</Label>
-        <Body muted style={{ fontSize: 13 }}>
-          {scale === 1 ? 'As in video' : `Scaled ×${+scale.toFixed(2)}`}
-        </Body>
-      </View>
-      {scale !== 1 && (
-        <Pressable onPress={() => set(1)} hitSlop={8} style={{ marginRight: 6 }}>
-          <Label muted>Reset</Label>
-        </Pressable>
-      )}
-      <Pressable
-        onPress={() => set(scale - step)}
-        disabled={scale <= min + 1e-9}
-        style={[styles.stepper, { borderColor: c.border, opacity: scale <= min + 1e-9 ? 0.35 : 1 }]}
-        accessibilityLabel="Fewer"
-      >
-        <Icon name="remove" size={20} />
-      </Pressable>
-      <Display size={30} style={{ fontFamily: fonts.displayUpright, minWidth: 48, textAlign: 'center' }}>
-        {value}
-      </Display>
-      <Pressable onPress={() => set(scale + step)} style={[styles.stepper, { borderColor: c.border }]} accessibilityLabel="More">
-        <Icon name="add" size={20} />
-      </Pressable>
-    </View>
-  );
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host.replace(/^www\./, '');
-  } catch {
-    return url;
-  }
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.stat}>
-      <Display size={30} style={{ fontFamily: fonts.displayUpright }} numberOfLines={1} adjustsFontSizeToFit>
-        {value}
-      </Display>
-      <Label muted style={{ fontSize: 12, marginTop: 2 }}>
-        {label}
-      </Label>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   groupRow: { gap: 8, paddingTop: 10 },
   groupChip: { borderRadius: radius.pill, borderWidth: 1.5, paddingHorizontal: 14, height: 36, justifyContent: 'center', maxWidth: 260 },
-  servings: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 16,
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  stepper: { width: 40, height: 40, borderRadius: 20, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  partTitle: { fontSize: 13, letterSpacing: 1.2, textTransform: 'uppercase', marginTop: 22, marginBottom: 2 },
   heroText: { position: 'absolute', left: 20, right: 20 },
   topBar: {
     position: 'absolute',
@@ -812,45 +506,11 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     paddingVertical: 16,
   },
-  tagWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  tag: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    borderRadius: radius.pill,
-    borderWidth: 1.5,
-    paddingHorizontal: 14,
-    height: 36,
-  },
-  tagInput: {
-    marginTop: 14,
-    borderRadius: radius.input,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 16,
-    height: 48,
-    fontFamily: fonts.body,
-    fontSize: 16,
-  },
   sourceLink: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 28 },
   manualToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 32 },
-  stat: { flex: 1, alignItems: 'center', paddingHorizontal: 8 },
   divider: { width: StyleSheet.hairlineWidth, marginVertical: 4 },
   statusCard: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 20 },
   note: { flexDirection: 'row', gap: 12, borderRadius: radius.input, padding: 14, marginTop: 20 },
-  ingredientBlock: { borderBottomWidth: StyleSheet.hairlineWidth },
-  ingredientRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  ingredient: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 14, paddingVertical: 14 },
-  swapButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    borderWidth: 1.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  swapList: { borderRadius: radius.input, borderWidth: StyleSheet.hairlineWidth, marginBottom: 14 },
-  swapOption: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, padding: 14 },
-  check: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   step: { flexDirection: 'row', gap: 8, paddingVertical: 16, borderBottomWidth: StyleSheet.hairlineWidth },
   captionInput: {
     minHeight: 130,

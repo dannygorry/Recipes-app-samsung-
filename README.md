@@ -151,10 +151,15 @@ Settings → Backup. Recipes live on the phone, so back them up:
 - **Auto backup**: choose a folder on the phone once (e.g. Documents) and the backup file there is updated after
   every change. It survives uninstalling the app, not losing the phone, so still save to Drive now and then.
 - **Restore from a backup** adds back any recipes from a backup file that aren't in the app. Nothing is replaced.
+  A video already in the app is skipped with all its dishes. Damaged entries in the file are left out, and the app
+  says how many. A backup from a newer version of the app isn't read: update the app first.
 API keys are never put in a backup; paste them again on a new phone.
 
 If the app can't read the recipes saved on the phone, it says so and saves nothing over them (and makes no auto
 backup) until they load. Restoring a backup then keeps the unreadable copy aside on the phone.
+
+Each recipe is saved on its own, so a change saves only that recipe. Books saved by older versions of the app are
+moved to this on first start: every recipe is checked after copying, and the old copy is kept on the phone.
 
 ## Ingredient swaps
 
@@ -193,6 +198,14 @@ an error you can retry instead of a recipe that never finishes. On Samsung phone
 ```bash
 npm install
 npx expo start
+```
+
+Before changing code, check it still passes:
+
+```bash
+npm run lint
+npm run typecheck
+npm test
 ```
 
 Scan the QR code with the Expo Go app to try the app quickly. Sharing *into* the app

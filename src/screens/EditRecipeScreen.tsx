@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Alert, BackHandler, Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -81,11 +81,10 @@ export function EditRecipeScreen({
       { text: 'Discard', style: 'destructive', onPress: onCancel },
     ]);
   };
-  const leaveRef = useRef(leave);
-  leaveRef.current = leave;
+  const onBackButton = useEffectEvent(leave);
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      leaveRef.current();
+      onBackButton();
       return true;
     });
     return () => sub.remove();
