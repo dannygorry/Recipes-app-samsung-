@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { KeyboardAvoidingView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { extractUrl } from '../links';
+import { extractUrl, sourceLabel } from '../links';
 import { EMPTY_FILTER, matchRecipe, tagCounts, type ListFilter, type Match } from '../search';
 import type { Recipe } from '../storage';
 import { fonts, radius, useTheme } from '../theme';
@@ -25,12 +25,14 @@ type Props = {
   onRetryLoad: () => void;
   message: { text: string; isError: boolean } | null;
   onAdd: (text: string) => boolean;
+  onAddPhotos: () => Promise<boolean>; // true once a recipe was added
   onOpen: (id: string) => void;
   onSettings: () => void;
   filter: ListFilter;
   onFilterChange: (filter: ListFilter) => void;
   shoppingCount: number; // unticked items
   onShopping: () => void;
+  onPlan: () => void;
 };
 
 export function statusLabel(r: Recipe): string | null {
@@ -57,12 +59,14 @@ export function ListScreen({
   onRetryLoad,
   message,
   onAdd,
+  onAddPhotos,
   onOpen,
   onSettings,
   filter,
   onFilterChange,
   shoppingCount,
   onShopping,
+  onPlan,
 }: Props) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
@@ -70,7 +74,7 @@ export function ListScreen({
   const [adding, setAdding] = useState(false);
   const { query } = filter;
   const setQuery = (q: string) => onFilterChange({ ...filter, query: q });
-  const filtering = query.trim() !== '' || filter.source !== null || filter.tags.length > 0;
+  const filtering = query.trim() !== '' || filter.source !== null || filter.tags.length > 0 || filter.favourites;
 
   const shown = useMemo(
     () =>
@@ -98,6 +102,7 @@ export function ListScreen({
       <View style={styles.topRow}>
         <Label muted>Recipe Reels</Label>
         <View style={{ flexDirection: 'row', gap: 10 }}>
+          <IconButton name="calendar-outline" label="Meal plan" onPress={onPlan} />
           <View>
             <IconButton name="cart-outline" label={`Shopping list, ${shoppingCount} items`} onPress={onShopping} />
             {shoppingCount > 0 && (
@@ -143,6 +148,11 @@ export function ListScreen({
         keyboardShouldPersistTaps="handled"
       >
         <Chip title="All" selected={!filtering} onPress={() => onFilterChange(EMPTY_FILTER)} />
+        <Chip
+          title="Favourites"
+          selected={filter.favourites}
+          onPress={() => onFilterChange({ ...filter, favourites: !filter.favourites })}
+        />
         {SOURCES.map((s) => (
           <Chip
             key={s}
@@ -236,7 +246,7 @@ export function ListScreen({
         </Pressable>
       )}
 
-      <AddSheet visible={adding} onClose={() => setAdding(false)} onAdd={onAdd} />
+      <AddSheet visible={adding} onClose={() => setAdding(false)} onAdd={onAdd} onAddPhotos={onAddPhotos} />
     </View>
   );
 }
@@ -259,7 +269,9 @@ function RecipeCard({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={[title, recipe.source, busy ? 'being made' : status].filter(Boolean).join(', ')}
+      accessibilityLabel={[title, recipe.favourite && 'favourite', sourceLabel(recipe.source), busy ? 'being made' : status]
+        .filter(Boolean)
+        .join(', ')}
       onPress={() => {
         tap();
         onPress();
@@ -269,8 +281,13 @@ function RecipeCard({
       <Thumb uri={recipe.photoUri ?? recipe.thumbnailUrl} style={[styles.cardImage, { width, height: width * 1.35 }]} />
       <Shade style={styles.cardImage} />
       <View style={styles.badge}>
-        <Label style={[textOnImage, { fontSize: 12 }]}>{recipe.source}</Label>
+        <Label style={[textOnImage, { fontSize: 12 }]}>{sourceLabel(recipe.source)}</Label>
       </View>
+      {recipe.favourite && (
+        <View style={styles.favourite}>
+          <Icon name="heart" size={18} color="#fff" />
+        </View>
+      )}
       {busy && (
         <View style={[StyleSheet.absoluteFill, styles.busy]}>
           <Spinner color="#fff" />
@@ -353,15 +370,18 @@ function AddSheet({
   visible,
   onClose,
   onAdd,
+  onAddPhotos,
 }: {
   visible: boolean;
   onClose: () => void;
   onAdd: (t: string) => boolean;
+  onAddPhotos: () => Promise<boolean>;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const [text, setText] = useState('');
   const [clipboardLink, setClipboardLink] = useState<string | null>(null);
+  const [addingPhotos, setAddingPhotos] = useState(false);
 
   // Android's back button closes the panel first.
   useEffect(() => {
@@ -383,6 +403,13 @@ function AddSheet({
 
   if (!visible) return null;
 
+  function addPhotos() {
+    setAddingPhotos(true);
+    onAddPhotos()
+      .then((added) => added && onClose())
+      .finally(() => setAddingPhotos(false));
+  }
+
   function submit(value = text) {
     if (onAdd(value)) {
       setText('');
@@ -397,7 +424,7 @@ function AddSheet({
         <View style={[styles.grabber, { backgroundColor: c.border }]} />
         <Display size={36}>Add a recipe</Display>
         <Body muted style={{ marginTop: 4, marginBottom: 18 }}>
-          Paste a TikTok or Instagram Reel link.
+          Paste a TikTok or Instagram Reel link, or a recipe website's link.
         </Body>
         {clipboardLink && !text && (
           <Button
@@ -427,6 +454,17 @@ function AddSheet({
           />
         </View>
         <Button title="Add to book" icon="arrow-forward" onPress={() => submit()} disabled={!text.trim()} />
+        <Button
+          title={addingPhotos ? 'Adding…' : 'Use photos of a recipe'}
+          icon="images-outline"
+          variant="outline"
+          onPress={addPhotos}
+          disabled={addingPhotos}
+          style={{ marginTop: 12 }}
+        />
+        <Body muted style={{ fontSize: 13, marginTop: 8, textAlign: 'center' }}>
+          A cookbook page or a recipe card. Take the photo first, then pick it here.
+        </Body>
       </View>
     </KeyboardAvoidingView>
   );
@@ -469,6 +507,14 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     paddingHorizontal: 10,
     paddingVertical: 3,
+  },
+  favourite: {
+    position: 'absolute',
+    top: 10,
+    right: 10,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    borderRadius: radius.pill,
+    padding: 5,
   },
   busy: {
     alignItems: 'center',

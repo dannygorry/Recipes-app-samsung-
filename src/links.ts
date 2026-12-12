@@ -1,4 +1,15 @@
-export type Source = 'TikTok' | 'Instagram' | 'Other';
+// 'Other': any other web page (usually a recipe site). 'Photo': photos of a recipe picked from the phone.
+export type Source = 'TikTok' | 'Instagram' | 'Other' | 'Photo';
+
+// How a source is named on screen.
+export function sourceLabel(source: Source): string {
+  return source === 'Other' ? 'Website' : source;
+}
+
+// Recipes from photos have no web link; this stands in for one, so "already in your book" still works.
+export function photoLink(id: string): string {
+  return `photo:${id}`;
+}
 
 export function detectSource(url: string): Source {
   if (/tiktok\.com/i.test(url)) return 'TikTok';

@@ -34,7 +34,8 @@ This app does not use Expo Router. It shows one screen at a time, chosen by a `S
 
 Keep state and side effects out of `App.tsx` where a module fits better:
 
-- `src/useSavedBook.ts`: loading and saving recipes and the shopping list, auto backup and restore.
+- `src/useSavedBook.ts`: loading and saving recipes, the shopping list and the meal plan, auto backup and restore.
+- `src/mealPlan.ts`: the week meal plan (`mealplan:v1`, day -> recipe ids) as plain functions.
 - `src/import/pipeline.ts`: making a recipe from a link (post, video, AI). Plain functions that work on a `Book`.
 - `src/import/useRecipeMaker.ts`: starting recipes, the in-flight guard and automatic retries.
 - `src/migrations.ts`: background clean-ups for recipes saved by older versions.

@@ -1,13 +1,44 @@
-// The recipe book and shopping list as saved on the phone: loading, saving every change, auto backup and
+// The recipe book, shopping list and meal plan as saved on the phone: loading, saving every change, auto backup and
 // restoring. Nothing is saved, or backed up, over data that couldn't be read.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { autoBackup, makeBackup } from './backup';
 import type { Book } from './import/pipeline';
+import { loadMealPlan, mergePlans, saveMealPlan, type MealPlan } from './mealPlan';
 import { loadShopping, saveShopping, type ShoppingEntry } from './shopping';
 import { loadRecipes, LoadError, saveRecipes, setAsideSavedRecipes, type Recipe } from './storage';
 
 type Notify = (text: string, isError: boolean) => void;
+
+// A value loaded once, then saved on every change. While it hasn't been read, or couldn't be, changes aren't saved
+// over it.
+function useSavedValue<T>(initial: T, load: () => Promise<T>, save: (value: T) => Promise<void>, what: string, notify: Notify) {
+  const [value, setState] = useState<T>(initial);
+  const ref = useRef<T>(initial);
+  const loadedRef = useRef(false);
+  const set = useCallback(
+    (next: T) => {
+      ref.current = next;
+      setState(next);
+      if (!loadedRef.current) {
+        notify(`Your saved ${what} couldn't be read, so changes aren't saved.`, true);
+        return;
+      }
+      save(next).catch(() => notify(`Could not save the ${what}.`, true));
+    },
+    [notify, save, what],
+  );
+  useEffect(() => {
+    load()
+      .then((saved) => {
+        ref.current = saved;
+        loadedRef.current = true;
+        setState(saved);
+      })
+      .catch(() => notify(`Your saved ${what} couldn't be read.`, true));
+  }, [load, notify, what]);
+  return { value, ref, loadedRef, set };
+}
 
 export function useSavedBook(notify: Notify) {
   const [recipes, setRecipesState] = useState<Recipe[]>([]);
@@ -47,34 +78,15 @@ export function useSavedBook(notify: Notify) {
     loadSaved();
   }, [loadSaved]);
 
-  const [shopping, setShoppingState] = useState<ShoppingEntry[]>([]);
-  const shoppingRef = useRef<ShoppingEntry[]>([]);
-  // False while the saved list hasn't been read, or couldn't be: then changes aren't saved over it.
-  const shoppingLoaded = useRef(false);
-  const setShopping = useCallback(
-    (next: ShoppingEntry[]) => {
-      shoppingRef.current = next;
-      setShoppingState(next);
-      if (!shoppingLoaded.current) {
-        notify("Your saved shopping list couldn't be read, so changes aren't saved.", true);
-        return;
-      }
-      saveShopping(next).catch(() => notify('Could not save the shopping list.', true));
-    },
-    [notify],
-  );
+  const saved = useSavedValue<ShoppingEntry[]>([], loadShopping, saveShopping, 'shopping list', notify);
+  const { value: shopping, ref: shoppingRef, set: setShopping } = saved;
+  const plan = useSavedValue<MealPlan>({}, loadMealPlan, saveMealPlan, 'meal plan', notify);
+  const { value: mealPlan, ref: mealPlanRef, set: setMealPlan } = plan;
 
   // Load once, then save every change.
   useEffect(() => {
-    loadShopping()
-      .then((items) => {
-        shoppingRef.current = items;
-        shoppingLoaded.current = true;
-        setShoppingState(items);
-      })
-      .catch(() => notify("Your saved shopping list couldn't be read.", true));
     loadSaved();
-  }, [loadSaved, notify]);
+  }, [loadSaved]);
   useEffect(() => {
     if (loaded) saveRecipes(recipes).catch(() => notify('Could not save.', true));
   }, [recipes, loaded, notify]);
@@ -84,21 +96,21 @@ export function useSavedBook(notify: Notify) {
   const backupDue = useRef(false);
   const runBackup = useCallback(async () => {
     // Never back up a book or list that wasn't read: it would replace a good backup with an empty one.
-    if (!loadedRef.current || !shoppingLoaded.current) return;
+    if (!loadedRef.current || !saved.loadedRef.current || !plan.loadedRef.current) return;
     if (!backupDue.current || recipesRef.current.some((r) => r.status === 'processing')) return;
     backupDue.current = false;
     try {
-      await autoBackup(() => makeBackup(recipesRef.current, shoppingRef.current));
+      await autoBackup(() => makeBackup(recipesRef.current, shoppingRef.current, mealPlanRef.current));
     } catch {
       backupDue.current = true; // e.g. the folder was deleted; try again next time
     }
-  }, []);
+  }, [saved.loadedRef, plan.loadedRef, shoppingRef, mealPlanRef]);
   useEffect(() => {
     if (!loaded) return;
     backupDue.current = true;
     const t = setTimeout(runBackup, 20000);
     return () => clearTimeout(t);
-  }, [recipes, shopping, loaded, runBackup]);
+  }, [recipes, shopping, mealPlan, loaded, runBackup]);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'background') runBackup();
@@ -106,10 +118,10 @@ export function useSavedBook(notify: Notify) {
     return () => sub.remove();
   }, [runBackup]);
 
-  // Adds recipes and shopping items from a backup (only ones not already here).
+  // Adds recipes, shopping items and planned days from a backup (only ones not already here).
   // If the saved recipes couldn't be read, they're first copied aside, so the restore can be undone.
   const restore = useCallback(
-    async (restored: Recipe[], items: ShoppingEntry[]) => {
+    async (restored: Recipe[], items: ShoppingEntry[], planned: MealPlan) => {
       if (!loadedRef.current) {
         await setAsideSavedRecipes();
         setLoadError(null);
@@ -117,8 +129,9 @@ export function useSavedBook(notify: Notify) {
       }
       setRecipes((prev) => [...prev, ...restored].sort((a, b) => b.addedAt - a.addedAt));
       if (items.length) setShopping([...shoppingRef.current, ...items]);
+      if (Object.keys(planned).length) setMealPlan(mergePlans(mealPlanRef.current, planned));
     },
-    [setRecipes, setShopping, markLoaded],
+    [setRecipes, setShopping, setMealPlan, shoppingRef, mealPlanRef, markLoaded],
   );
 
   return {
@@ -131,6 +144,9 @@ export function useSavedBook(notify: Notify) {
     shopping,
     shoppingRef,
     setShopping,
+    mealPlan,
+    mealPlanRef,
+    setMealPlan,
     restore,
   };
 }

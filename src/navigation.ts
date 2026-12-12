@@ -4,7 +4,8 @@ import { BackHandler } from 'react-native';
 
 export type Screen =
   | { name: 'list' }
-  | { name: 'recipe'; id: string }
+  | { name: 'recipe'; id: string; back?: Screen } // back: where Back goes, if not the list
+  | { name: 'plan' }
   | { name: 'settings' }
   | { name: 'shopping' }
   | { name: 'cook'; id: string }
@@ -16,7 +17,7 @@ export function useBackButton(screen: Screen, setScreen: (s: Screen) => void): v
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       // Cook mode and the editor ask first, themselves.
       if (screen.name === 'list' || screen.name === 'cook' || screen.name === 'edit') return false;
-      setScreen(screen.name === 'instagram' ? screen.back : { name: 'list' });
+      setScreen(screen.name === 'instagram' || screen.name === 'recipe' ? (screen.back ?? { name: 'list' }) : { name: 'list' });
       return true;
     });
     return () => sub.remove();

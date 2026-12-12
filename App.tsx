@@ -11,16 +11,20 @@ import { View } from 'react-native';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ErrorBoundary } from './src/ErrorBoundary';
+import { deletePagePhotos, pickRecipePhotos, savePagePhotos } from './src/import/pagePhotos';
+import { useImportNotifications } from './src/import/useImportNotifications';
 import { useRecipeMaker } from './src/import/useRecipeMaker';
 import { InstagramLoginScreen } from './src/instagram';
-import { detectSource, extractUrl } from './src/links';
+import { detectSource, extractUrl, photoLink } from './src/links';
 import { canListen, deletePhoto } from './src/listen';
 import { useBackButton, type Screen } from './src/navigation';
 import { HiddenPageBridge } from './src/pageBridge';
-import { addToShopping, findSwaps } from './src/recipeActions';
+import { removeRecipe } from './src/mealPlan';
+import { addRecipesToShopping, addToShopping, findSwaps } from './src/recipeActions';
 import { CookScreen } from './src/screens/CookScreen';
 import { EditRecipeScreen } from './src/screens/EditRecipeScreen';
 import { ListScreen } from './src/screens/ListScreen';
+import { PlanScreen } from './src/screens/PlanScreen';
 import { RecipeScreen } from './src/screens/RecipeScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { ShoppingScreen } from './src/screens/ShoppingScreen';
@@ -44,10 +48,25 @@ export default function App() {
   const [filter, setFilter] = useState<ListFilter>(EMPTY_FILTER); // kept while viewing a recipe
   const [message, setMessage] = useState<{ text: string; isError: boolean } | null>(null);
   const notify = useCallback((text: string, isError: boolean) => setMessage({ text, isError }), []);
-  const { recipes, book, loaded, loadedRef, loadError, retryLoad, shopping, shoppingRef, setShopping, restore } =
-    useSavedBook(notify);
+  const {
+    recipes,
+    book,
+    loaded,
+    loadedRef,
+    loadError,
+    retryLoad,
+    shopping,
+    shoppingRef,
+    setShopping,
+    mealPlan,
+    mealPlanRef,
+    setMealPlan,
+    restore,
+  } = useSavedBook(notify);
   const { makeRecipe, retryWaitingForKey } = useRecipeMaker(book, loaded);
   useBackButton(screen, setScreen);
+  const openRecipe = useCallback((id: string) => setScreen({ name: 'recipe', id }), []);
+  useImportNotifications(recipes, openRecipe);
 
   // Messages disappear after a few seconds.
   useEffect(() => {
@@ -83,6 +102,28 @@ export default function App() {
     },
     [book, loadedRef, makeRecipe, notify],
   );
+
+  // Photos of a recipe picked from the phone. Returns true if a recipe was added.
+  const addFromPhotos = useCallback(async (): Promise<boolean> => {
+    if (!loadedRef.current) {
+      notify("Your recipes haven't loaded, so new ones can't be added yet.", true);
+      return false;
+    }
+    const files = await pickRecipePhotos().catch(() => null);
+    if (!files?.length) return false;
+    const id = `${Date.now()}`;
+    try {
+      await savePagePhotos(id, files);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : "Couldn't use those photos.", true);
+      return false;
+    }
+    const recipe: Recipe = { id, url: photoLink(id), source: 'Photo', addedAt: Date.now(), status: 'processing' };
+    book.set((prev) => [recipe, ...prev]);
+    notify('Added. Making the recipe…', false);
+    makeRecipe(id);
+    return true;
+  }, [book, loadedRef, makeRecipe, notify]);
 
   // Links shared to the app from TikTok, Instagram, etc. Handled once the book has loaded.
   const { sharedPayloads, clearSharedPayloads } = useIncomingShare();
@@ -149,10 +190,20 @@ export default function App() {
           ) : screen.name === 'settings' ? (
             <SettingsScreen
               onBack={toList}
-              getData={() => ({ recipes: book.get(), shopping: shoppingRef.current })}
+              getData={() => ({ recipes: book.get(), shopping: shoppingRef.current, mealPlan: mealPlanRef.current })}
               onRestore={restore}
               onKeySaved={retryWaitingForKey}
               onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'settings' } })}
+            />
+          ) : screen.name === 'plan' ? (
+            <PlanScreen
+              recipes={recipes}
+              plan={mealPlan}
+              onChange={setMealPlan}
+              onOpenRecipe={(id) => setScreen({ name: 'recipe', id, back: { name: 'plan' } })}
+              onAddToShopping={(ids) => addRecipesToShopping(book, () => shoppingRef.current, setShopping, ids)}
+              onOpenShopping={() => setScreen({ name: 'shopping' })}
+              onBack={toList}
             />
           ) : screen.name === 'shopping' ? (
             <ShoppingScreen
@@ -186,16 +237,27 @@ export default function App() {
               onScaleChange={(scale) => book.update(open.id, { scale })}
               onCook={() => setScreen({ name: 'cook', id: open.id })}
               onEdit={() => setScreen({ name: 'edit', id: open.id })}
+              onToggleFavourite={() => book.update(open.id, { favourite: !open.favourite })}
+              onRate={(rating) => book.update(open.id, { rating })}
+              onAddCooked={(note) => book.update(open.id, { cooked: [note, ...(open.cooked ?? [])] })}
+              onRemoveCooked={(at) => book.update(open.id, { cooked: (open.cooked ?? []).filter((n) => n.at !== at) })}
               group={groupOf(recipes, open).map((r) => ({ id: r.id, title: r.recipe?.title ?? 'Recipe' }))}
               onOpenRecipe={(id) => setScreen({ name: 'recipe', id })}
               onConnectInstagram={() => setScreen({ name: 'instagram', back: { name: 'recipe', id: open.id } })}
-              onBack={() => setScreen({ name: 'list' })}
+              onBack={() => setScreen(screen.name === 'recipe' && screen.back ? screen.back : { name: 'list' })}
               onMakeRecipe={(caption) => makeRecipe(open.id, { caption })}
               onRelisten={() => makeRecipe(open.id, { relisten: true })}
               canListen={canListen()}
               onDelete={() => {
                 deletePhoto(open.photoUri);
                 book.set((prev) => prev.filter((r) => r.id !== open.id));
+                if (Object.values(mealPlanRef.current).some((ids) => ids.includes(open.id))) {
+                  setMealPlan(removeRecipe(mealPlanRef.current, open.id));
+                }
+                // Picked photos are kept for every dish made from them, until the last one goes.
+                if (open.source === 'Photo' && !book.get().some((r) => r.url === open.url)) {
+                  deletePagePhotos(open.groupId ?? open.id);
+                }
                 setScreen({ name: 'list' });
               }}
               onSettings={() => setScreen({ name: 'settings' })}
@@ -216,6 +278,7 @@ export default function App() {
               filter={filter}
               onFilterChange={setFilter}
               onAdd={addFromText}
+              onAddPhotos={addFromPhotos}
               onOpen={(id) => {
                 setMessage(null);
                 setScreen({ name: 'recipe', id });
@@ -223,6 +286,7 @@ export default function App() {
               onSettings={() => setScreen({ name: 'settings' })}
               shoppingCount={unticked}
               onShopping={() => setScreen({ name: 'shopping' })}
+              onPlan={() => setScreen({ name: 'plan' })}
             />
           )}
         </ErrorBoundary>

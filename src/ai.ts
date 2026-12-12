@@ -174,6 +174,7 @@ export async function extractRecipe(
     existingTags?: string[];
     creatorComments?: string[]; // the creator's own comments on the post
     linkedRecipe?: { url: string; text: string } | null; // a recipe page the creator linked to
+    origin?: 'page' | 'photos'; // a recipe website shared directly, or photos the cook took; missing: a Reel
   },
 ): Promise<ExtractedRecipe[]> {
   if (post.video && ai.provider !== 'gemini') throw new RecipeError('Only Gemini can take the video file itself.');
@@ -203,7 +204,13 @@ export async function extractRecipe(
         ...(post.linkedRecipe
           ? [`<linked_recipe_page url="${post.linkedRecipe.url}">\n${post.linkedRecipe.text.slice(0, 12000)}\n</linked_recipe_page>`]
           : []),
-        post.photoPost
+        post.origin === 'page'
+          ? 'This is a recipe website shared directly, not a video: the recipe is in linked_recipe_page.'
+          : post.origin === 'photos'
+          ? `These are ${frames.length} photos the cook took of a recipe (a cookbook page, a recipe card or a ` +
+            'screenshot), numbered from 0. Read all the text on every photo; the recipe may run across several. ' +
+            'For photoFrame, pick a photo that shows the finished dish, or null if none does.'
+          : post.photoPost
           ? `This is a photo post (a slideshow of ${frames.length} photos, numbered from 0), not a video. ` +
             'The recipe is often written on the photos: read the text on every photo. ' +
             'For photoFrame, pick the photo that best shows the finished dish.'

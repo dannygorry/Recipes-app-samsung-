@@ -3,7 +3,7 @@
 // Plain functions working on the recipe book through `Book`, so the screens only start them.
 import type { File } from 'expo-file-system';
 import { extractRecipe, PROVIDER_NAME, RecipeError, type GeminiVideo } from '../ai';
-import { gatherExtras, type Extras } from '../extras';
+import { gatherExtras, readRecipePage, type Extras } from '../extras';
 import { fetchPostInfo, type InstagramLogin, type PostInfo } from '../fetchPost';
 import { deleteVideo as deleteGeminiVideo } from '../geminiFiles';
 import { fetchInstagramWithLogin, isInstagramConnected } from '../instagram';
@@ -23,6 +23,7 @@ import { afterFailure } from '../retry';
 import { normalizeTags, tagCounts } from '../search';
 import { getAIs, type AI } from '../settings';
 import { groupOf, type Recipe } from '../storage';
+import { loadPagePhotos } from './pagePhotos';
 
 // The recipe book, as the import sees it. `set` and `update` apply at once, so `get` is always current.
 export type Book = {
@@ -103,6 +104,7 @@ async function finishRecipe(
           existingTags,
           creatorComments: extras?.creatorComments,
           linkedRecipe: extras?.linkedRecipe,
+          origin: current.source === 'Photo' ? 'photos' : current.source === 'Other' ? 'page' : undefined,
         });
       try {
         if (ai.provider === 'gemini' && gemini) {
@@ -191,7 +193,9 @@ async function finishRecipe(
       if (pick) {
         try {
           // With several dishes two may pick the same frame, so the frame is kept (it's cleaned up after).
-          const kept = await keepAsPhoto(pick.file, rid, { keepFrame: !single && !extra.includes(pick) });
+          // Photos you picked stay with the recipe, so it can be made again: the picture is a copy.
+          const keepFrame = current.source === 'Photo' || (!single && !extra.includes(pick));
+          const kept = await keepAsPhoto(pick.file, rid, { keepFrame });
           deletePhoto(photoUri); // replace any earlier pick
           photoUri = kept;
         } catch {
@@ -250,10 +254,12 @@ export async function makeRecipeFrom(
   opts: MakeOptions,
 ): Promise<void> {
   const { caption, relisten, auto } = opts;
+  // Where the recipe comes from: a Reel's video, a recipe site's page, or photos you picked.
+  const kind = current.source === 'Photo' ? 'photos' : current.source === 'Other' ? 'page' : 'video';
   book.update(id, {
     status: 'processing',
     error: undefined,
-    progress: 'Reading the post…',
+    progress: kind === 'photos' ? 'Reading your photos…' : kind === 'page' ? 'Reading the page…' : 'Reading the post…',
     ...(caption ? { caption } : {}),
     ...(auto ? {} : { attempts: 0, nextRetryAt: undefined }),
   });
@@ -264,7 +270,7 @@ export async function makeRecipeFrom(
 
   let text = caption ?? current.caption;
   let author = current.author;
-  if (!text) {
+  if (!text && kind !== 'photos') {
     const post = await getPost();
     if (post) {
       text = post.caption ?? undefined;
@@ -283,7 +289,9 @@ export async function makeRecipeFrom(
   // Get the video (or a photo post's pictures). Gemini watches the video itself when it can;
   // a transcript from the phone is only reused when that wasn't possible.
   // Meanwhile, look for the recipe in the creator's comments and linked pages.
-  const extrasPromise = (async () => {
+  const extrasPromise = (async (): Promise<Extras | undefined> => {
+    if (kind === 'photos') return undefined;
+    if (kind === 'page') return { creatorComments: [], linkedRecipe: await readRecipePage(current.url) };
     const post = current.source === 'Instagram' ? await getPost() : null;
     return gatherExtras({
       url: current.url,
@@ -296,7 +304,9 @@ export async function makeRecipeFrom(
 
   const media: VideoMedia = { transcript: relisten ? undefined : current.transcript, frames: [], photoPost: false };
   const reuseTranscript = media.transcript !== undefined && !current.photoPost && !current.watched;
-  if (!reuseTranscript && canListen()) {
+  if (kind === 'photos') {
+    Object.assign(media, { frames: loadPagePhotos(id), photoPost: true });
+  } else if (kind === 'video' && !reuseTranscript && canListen()) {
     try {
       const result = await processVideo(
         current.url,
@@ -331,7 +341,7 @@ export async function makeRecipeFrom(
   } finally {
     // The video is gone from the phone and from Google once the recipe is made.
     deleteQuietly(
-      ...media.frames.map((f) => f.file),
+      ...(kind === 'photos' ? [] : media.frames.map((f) => f.file)),
       ...(media.watchFrames ?? []).map((f) => f.file),
       ...(media.video ? [media.video.file] : []),
     );

@@ -22,6 +22,10 @@ A personal phone app that turns TikTok and Instagram Reels links into a recipe b
 - [x] Search by ingredient and tags
 - [x] Shopping list from recipe ingredients
 - [x] Ingredient swaps
+- [x] Favourites, star ratings and cooked-it notes
+- [x] A notification while a recipe is being made
+- [x] Recipes from any recipe website, or from photos of a page
+- [x] Week meal plan feeding the shopping list
 - [ ] Build for your own phone with EAS
 
 ## Listening to the video
@@ -74,6 +78,38 @@ alone and the recipe screen says why. Listening only works in the installed app,
 - Gemini gives each new recipe 3 to 6 tags, reusing tags already in your book. Tap the tag chips on the home screen to filter; picking several shows recipes that have all of them.
 - On a recipe, tap a tag to see everything with it, or tap Edit to add and remove tags. Your own edits are kept if the recipe is remade.
 - Recipes saved before tags existed get them when you tap Remake recipe, or you can add them yourself.
+- Tap Favourites to see only recipes you've hearted. Search also looks in your cooked-it notes.
+
+## Favourites and notes
+
+- Tap the heart at the top of a recipe to make it a favourite. Favourites show a heart on their card.
+- Under Your notes, give it 1 to 5 stars (tap the same star again to clear it).
+- Tap I cooked this each time you make it, with an optional note for next time. Long press a note to remove it.
+
+## Notification while a recipe is made
+
+While the app makes a recipe, a silent notification shows how far it's got. If the app is in the background when
+it finishes, the notification says the recipe is ready (or what went wrong). Tap it to open the recipe. The app asks
+for permission to show notifications the first time. A notification doesn't stop Android from pausing the app's
+internet in the background, so a recipe can still wait until you open the app again.
+
+## Meal plan
+
+- Tap the calendar at the top of the home screen. Each day of the week has an Add button: pick any number of
+  recipes for it. Tap a recipe to open it, or the cross to take it off that day.
+- Use the arrows to plan next week, or look back. Days more than four weeks old are cleared.
+- Add the week to the shopping list puts every planned recipe's ingredients on the list, at the servings each
+  recipe is set to. A recipe planned on two days is added once; ingredients already on the list unticked aren't
+  added again.
+- Deleting a recipe takes it off the plan. The plan is in backups, and restoring adds planned days back.
+
+## Recipes from websites and photos
+
+- Paste or share a link to any recipe website. The app reads the recipe card most sites include (or the page's
+  text) and the AI tidies it into a recipe like any other. These show as Website.
+- Tap Add, then Use photos of a recipe, and pick up to 6 photos: a cookbook page, a recipe card or a screenshot.
+  Take the photo with the camera first, then pick it. The photos stay with the recipe so it can be made again, and
+  are deleted with it.
 
 ## Instagram
 
@@ -146,11 +182,12 @@ set too, so a timer goes off even if the phone locks or you leave the app (allow
 ## Backup
 
 Settings → Backup. Recipes live on the phone, so back them up:
-- **Back up now** makes one file with every recipe, its photo and the shopping list, and opens the share sheet:
+- **Back up now** makes one file with every recipe, its photo, the shopping list and the meal plan, and opens the share sheet:
   pick Drive to keep it in Google Drive.
 - **Auto backup**: choose a folder on the phone once (e.g. Documents) and the backup file there is updated after
   every change. It survives uninstalling the app, not losing the phone, so still save to Drive now and then.
-- **Restore from a backup** adds back any recipes from a backup file that aren't in the app. Nothing is replaced.
+- **Restore from a backup** adds back any recipes, shopping items and planned meals from a backup file that aren't
+  in the app. Nothing is replaced.
   A video already in the app is skipped with all its dishes. Damaged entries in the file are left out, and the app
   says how many. A backup from a newer version of the app isn't read: update the app first.
 API keys are never put in a backup; paste them again on a new phone.

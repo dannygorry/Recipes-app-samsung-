@@ -1,10 +1,11 @@
-// Backups: every recipe (with its photo) and the shopping list in one file.
+// Backups: every recipe (with its photo), the shopping list and the meal plan in one file.
 // - "Back up now" shares the file, so it can be saved to Google Drive, email, etc.
 // - Auto backup keeps the file up to date in a folder you pick once.
 // - Restore reads a backup file and adds back whatever isn't already in the app.
 // API keys are never in a backup.
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as z from 'zod/v4';
+import { countNew, readPlan, type MealPlan } from './mealPlan';
 import { CATEGORIES, type ShoppingEntry } from './shopping';
 import type { Recipe } from './storage';
 
@@ -19,6 +20,7 @@ export type BackupFile = {
   recipes: Recipe[];
   shopping: ShoppingEntry[];
   photos: Record<string, string>; // recipe id -> photo as base64 JPEG
+  mealPlan?: MealPlan; // missing in backups made before the meal plan
 };
 
 export type BackupStatus = { folderUri: string | null; folderName: string | null; lastAt: number | null };
@@ -44,7 +46,7 @@ async function photoBase64(uri: string): Promise<string | null> {
   }
 }
 
-export async function makeBackup(recipes: Recipe[], shopping: ShoppingEntry[]): Promise<string> {
+export async function makeBackup(recipes: Recipe[], shopping: ShoppingEntry[], mealPlan: MealPlan): Promise<string> {
   const photos: Record<string, string> = {};
   const kept = recipes.map((r) =>
     // A recipe being made right now is saved as it was before, ready to make again.
@@ -56,7 +58,7 @@ export async function makeBackup(recipes: Recipe[], shopping: ShoppingEntry[]): 
       if (data) photos[r.id] = data;
     }
   }
-  const file: BackupFile = { app: 'recipe-reels', version: 1, savedAt: Date.now(), recipes: kept, shopping, photos };
+  const file: BackupFile = { app: 'recipe-reels', version: 1, savedAt: Date.now(), recipes: kept, shopping, photos, mealPlan };
   return JSON.stringify(file);
 }
 
@@ -66,7 +68,7 @@ const strList = z.array(z.string());
 const RecipeEntry = z.looseObject({
   id: str,
   url: str,
-  source: z.enum(['TikTok', 'Instagram', 'Other']),
+  source: z.enum(['TikTok', 'Instagram', 'Other', 'Photo']),
   addedAt: z.number(),
   status: z.enum(['processing', 'ready', 'needs-caption', 'needs-key', 'error']).optional(),
   tags: strList.optional(),
@@ -96,6 +98,7 @@ const BackupShape = z.object({
   recipes: z.array(z.unknown()),
   shopping: z.array(z.unknown()).optional(),
   photos: z.record(z.string(), z.unknown()).optional(),
+  mealPlan: z.unknown().optional(),
 });
 
 // Reads a backup file. Recipes and items that aren't whole (e.g. the file was edited by hand) are left out and
@@ -121,23 +124,29 @@ export function readBackup(text: string): BackupFile & { skipped: number } {
   const shopping = keep(ShoppingItem, b.data.shopping ?? []) as ShoppingEntry[];
   const photos: Record<string, string> = {};
   for (const [id, data] of Object.entries(b.data.photos ?? {})) if (typeof data === 'string') photos[id] = data;
-  return { app: 'recipe-reels', version: 1, savedAt: b.data.savedAt ?? 0, recipes, shopping, photos, skipped };
+  const mealPlan = readPlan(b.data.mealPlan);
+  return { app: 'recipe-reels', version: 1, savedAt: b.data.savedAt ?? 0, recipes, shopping, photos, mealPlan, skipped };
 }
 
-// What restoring would add: recipes not already in the app (same id or same link) and shopping items not
-// already on the list. Nothing in the app is changed or removed. Every dish from a video with several shares
+// What restoring would add: recipes not already in the app (same id or same link), shopping items not
+// already on the list, and planned days for recipes the app will have. Nothing in the app is changed or removed. Every dish from a video with several shares
 // its link, so a video already in the app is skipped whole: its dishes aren't added twice.
 export function planRestore(
   backup: BackupFile,
   recipes: Recipe[],
   shopping: ShoppingEntry[],
-): { recipes: Recipe[]; shopping: ShoppingEntry[] } {
+  mealPlan: MealPlan = {},
+): { recipes: Recipe[]; shopping: ShoppingEntry[]; mealPlan: MealPlan; planned: number } {
   const ids = new Set(recipes.map((r) => r.id));
   const urls = new Set(recipes.map((r) => r.url));
   const newRecipes = backup.recipes.filter((r) => !ids.has(r.id) && !urls.has(r.url));
   const shopIds = new Set(shopping.map((i) => i.id));
   const newShopping = backup.shopping.filter((i) => !shopIds.has(i.id));
-  return { recipes: newRecipes, shopping: newShopping };
+  const known = new Set([...ids, ...newRecipes.map((r) => r.id)]);
+  const newPlan = readPlan(
+    Object.fromEntries(Object.entries(backup.mealPlan ?? {}).map(([day, list]) => [day, list.filter((id) => known.has(id))])),
+  );
+  return { recipes: newRecipes, shopping: newShopping, mealPlan: newPlan, planned: countNew(mealPlan, newPlan) };
 }
 
 // Writes the restored recipes' photos back to the phone and points the recipes at them.

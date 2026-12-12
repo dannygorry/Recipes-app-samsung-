@@ -2,6 +2,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { ExtractedRecipe, Section, Swap } from './ai';
 import type { Source } from './links';
 
+// One time you cooked a recipe, with what you'd change next time.
+export type CookedNote = { at: number; note?: string };
+
 export type RecipeStatus = 'processing' | 'ready' | 'needs-caption' | 'needs-key' | 'error';
 
 export type Recipe = {
@@ -33,6 +36,9 @@ export type Recipe = {
   edited?: boolean; // changed by hand: remaking from the video asks first, as it replaces the changes
   scale?: number; // servings chosen on the recipe page, as a multiple of the original (1 = as in the video)
   photoPost?: boolean; // a TikTok slideshow: the recipe is read from its photos each time
+  favourite?: boolean;
+  rating?: number; // 1–5 stars; missing: not rated
+  cooked?: CookedNote[]; // each time you cooked it, newest first
   recipe?: Omit<ExtractedRecipe, 'photoFrame' | 'photoTimeSec' | 'tags' | 'swaps' | 'sections'> & {
     swaps?: Swap[]; // missing on recipes made before swaps existed
     // Parts of the dish (sauce, coating...) with where their ingredients start. Missing on recipes made before

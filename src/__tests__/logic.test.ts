@@ -43,6 +43,13 @@ describe('search', () => {
     expect(matchRecipe(pasta, { ...EMPTY_FILTER, tags: ['dinner', 'vegan'] })).toBeNull();
   });
 
+  it('filters to favourites and searches your cooked-it notes', () => {
+    expect(matchRecipe(pasta, { ...EMPTY_FILTER, favourites: true })).toBeNull();
+    const loved = { ...pasta, favourite: true, cooked: [{ at: 1, note: 'Double the parmesan' }] };
+    expect(matchRecipe(loved, { ...EMPTY_FILTER, favourites: true })).not.toBeNull();
+    expect(matchRecipe(loved, { ...EMPTY_FILTER, query: 'parmesan' })).not.toBeNull();
+  });
+
   it('cleans tags and counts them', () => {
     expect(normalizeTags(['#Dinner', 'dinner', ' Air  Fryer! '])).toEqual(['dinner', 'air fryer']);
     expect(tagCounts([pasta, recipe({ tags: ['dinner'] })])).toEqual([

@@ -14,6 +14,7 @@ import {
 } from '../backup';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { MealPlan } from '../mealPlan';
 import { canUseInstagramLogin, disconnectInstagram, isInstagramConnected } from '../instagram';
 import { getAIChoice, getKey, setAIChoice, setKey, type AIChoice, type Provider } from '../settings';
 import type { ShoppingEntry } from '../shopping';
@@ -25,8 +26,8 @@ type Props = {
   onBack: () => void;
   onKeySaved: () => void;
   onConnectInstagram: () => void;
-  getData: () => { recipes: Recipe[]; shopping: ShoppingEntry[] };
-  onRestore: (recipes: Recipe[], shopping: ShoppingEntry[]) => Promise<void>;
+  getData: () => { recipes: Recipe[]; shopping: ShoppingEntry[]; mealPlan: MealPlan };
+  onRestore: (recipes: Recipe[], shopping: ShoppingEntry[], mealPlan: MealPlan) => Promise<void>;
 };
 
 const CHOICES: { value: AIChoice; title: string; text: string }[] = [
@@ -180,8 +181,8 @@ function BackupCard({
   getData,
   onRestore,
 }: {
-  getData: () => { recipes: Recipe[]; shopping: ShoppingEntry[] };
-  onRestore: (recipes: Recipe[], shopping: ShoppingEntry[]) => Promise<void>;
+  getData: () => { recipes: Recipe[]; shopping: ShoppingEntry[]; mealPlan: MealPlan };
+  onRestore: (recipes: Recipe[], shopping: ShoppingEntry[], mealPlan: MealPlan) => Promise<void>;
 }) {
   const { c } = useTheme();
   const [status, setStatus] = useState<BackupStatus | null>(null);
@@ -209,15 +210,15 @@ function BackupCard({
 
   const backupNow = () =>
     run('Preparing…', async () => {
-      const { recipes, shopping } = getData();
-      await shareBackup(await makeBackup(recipes, shopping));
+      const { recipes, shopping, mealPlan } = getData();
+      await shareBackup(await makeBackup(recipes, shopping, mealPlan));
       return null;
     });
 
   const chooseFolder = () =>
     run('Saving…', async () => {
-      const { recipes, shopping } = getData();
-      const json = await makeBackup(recipes, shopping);
+      const { recipes, shopping, mealPlan } = getData();
+      const json = await makeBackup(recipes, shopping, mealPlan);
       return (await chooseBackupFolder(json)) ? 'Backed up. It stays up to date from now on.' : null;
     });
 
@@ -226,14 +227,15 @@ function BackupCard({
       const text = await pickBackupFile();
       if (text === null) return null;
       const backup = readBackup(text);
-      const { recipes, shopping } = getData();
-      const plan = planRestore(backup, recipes, shopping);
-      if (!plan.recipes.length && !plan.shopping.length) return 'Everything in that backup is already here.';
+      const { recipes, shopping, mealPlan } = getData();
+      const plan = planRestore(backup, recipes, shopping, mealPlan);
+      if (!plan.recipes.length && !plan.shopping.length && !plan.planned) return 'Everything in that backup is already here.';
       const ok = await new Promise<boolean>((resolve) =>
         Alert.alert(
           'Restore this backup?',
           `Adds ${plan.recipes.length} recipe${plan.recipes.length === 1 ? '' : 's'}` +
-            (plan.shopping.length ? ` and ${plan.shopping.length} shopping list item${plan.shopping.length === 1 ? '' : 's'}` : '') +
+            (plan.shopping.length ? `, ${plan.shopping.length} shopping list item${plan.shopping.length === 1 ? '' : 's'}` : '') +
+            (plan.planned ? `, ${plan.planned} planned meal${plan.planned === 1 ? '' : 's'}` : '') +
             ". Nothing you have now is changed or removed.",
           [
             { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
@@ -243,7 +245,7 @@ function BackupCard({
         ),
       );
       if (!ok) return null;
-      await onRestore(await restorePhotos(plan.recipes, backup.photos), plan.shopping);
+      await onRestore(await restorePhotos(plan.recipes, backup.photos), plan.shopping, plan.mealPlan);
       const restored = `Restored ${plan.recipes.length} recipe${plan.recipes.length === 1 ? '' : 's'}.`;
       return backup.skipped
         ? `${restored} ${backup.skipped} damaged entr${backup.skipped === 1 ? 'y was' : 'ies were'} left out.`

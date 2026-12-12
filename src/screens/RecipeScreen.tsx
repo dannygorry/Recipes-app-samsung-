@@ -4,8 +4,9 @@ import { Alert, Linking, Pressable, ScrollView, StyleSheet, TextInput, View, use
 import { KeyboardAwareScrollView } from 'react-native-keyboard-controller';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Swap } from '../ai';
+import { sourceLabel } from '../links';
 import { baseServings, countedWords, scaleIngredient, scaleServings, scaleStep } from '../scale';
-import type { Recipe } from '../storage';
+import type { CookedNote, Recipe } from '../storage';
 import { fonts, radius, useTheme } from '../theme';
 import {
   Body,
@@ -24,6 +25,7 @@ import {
 } from '../ui';
 import { statusLabel } from './ListScreen';
 import { IngredientList } from './recipe/IngredientList';
+import { YourNotes } from './recipe/YourNotes';
 import { hostOf, InstagramHelp, Servings, Stat, Tags } from './recipe/RecipeParts';
 
 type Props = {
@@ -47,6 +49,10 @@ type Props = {
   group: { id: string; title: string }[]; // every recipe from this video, in order (just this one for most)
   onOpenRecipe: (id: string) => void;
   onEdit: () => void;
+  onToggleFavourite: () => void;
+  onRate: (rating: number | undefined) => void;
+  onAddCooked: (note: CookedNote) => void;
+  onRemoveCooked: (at: number) => void;
 };
 
 export function RecipeScreen({
@@ -70,12 +76,18 @@ export function RecipeScreen({
   group,
   onOpenRecipe,
   onEdit,
+  onToggleFavourite,
+  onRate,
+  onAddCooked,
+  onRemoveCooked,
 }: Props) {
-  // Remaking from the video replaces any changes you made by hand, so ask first.
+  const fromVideo = recipe.source === 'TikTok' || recipe.source === 'Instagram';
+  const origin = fromVideo ? 'video' : recipe.source === 'Photo' ? 'photos' : 'page'; // where it's made from
+  // Remaking from the source replaces any changes you made by hand, so ask first.
   const remake = () => {
-    const others = group.length > 1 ? ` (and the other ${group.length - 1} from this video)` : '';
+    const others = group.length > 1 ? ` (and the other ${group.length - 1} from this ${origin})` : '';
     if (!recipe.edited) return onRelisten();
-    Alert.alert('Replace your edits?', `Making it again from the video replaces the changes you made to this recipe${others}.`, [
+    Alert.alert('Replace your edits?', `Making it again from the ${origin} replaces the changes you made to this recipe${others}.`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Make it again', style: 'destructive', onPress: onRelisten },
     ]);
@@ -172,7 +184,7 @@ export function RecipeScreen({
           <Shade />
           <View style={[styles.heroText, { bottom: r ? 56 : 24 }]}>
             <Label style={[textOnImage, { opacity: 0.85 }]} numberOfLines={1}>
-              {[recipe.source, recipe.author].filter(Boolean).join('  ·  ')}
+              {[sourceLabel(recipe.source), recipe.author].filter(Boolean).join('  ·  ')}
             </Label>
             <Display size={52} style={[textOnImage, { marginTop: 6 }]} numberOfLines={4}>
               {r?.title ?? 'New recipe'}
@@ -356,6 +368,16 @@ export function RecipeScreen({
                 </>
               )}
 
+              {recipe.status === 'ready' && (
+                <YourNotes
+                  rating={recipe.rating}
+                  cooked={recipe.cooked ?? []}
+                  onRate={onRate}
+                  onAddCooked={onAddCooked}
+                  onRemoveCooked={onRemoveCooked}
+                />
+              )}
+
               {!busy && (
                 <>
                   <Button title="Edit recipe" icon="create-outline" variant="outline" onPress={onEdit} style={{ marginTop: 28 }} />
@@ -379,39 +401,51 @@ export function RecipeScreen({
             </Pressable>
           )}
 
-          <Button
-            title="Watch the video"
-            icon="play"
-            variant="outline"
-            onPress={() => Linking.openURL(recipe.url)}
-            style={{ marginTop: 32 }}
-          />
-
-          {/* Source material */}
-          <SectionHeader title="From the video" />
-          {recipe.watched && !recipe.transcript && !busy && (
-            <Body muted style={{ marginTop: 8 }}>
-              {recipe.transcriptNote ?? 'The AI watched the whole video, including any text on screen.'}
-            </Body>
-          )}
-          {recipe.transcript ? (
-            <Pressable onPress={() => setShowTranscript((v) => !v)}>
-              <Body muted style={{ fontStyle: 'italic', marginTop: 8 }} numberOfLines={showTranscript ? undefined : 4}>
-                “{recipe.transcript}”
-              </Body>
-              <Label style={{ marginTop: 8 }}>{showTranscript ? 'Show less' : 'Show all'}</Label>
-            </Pressable>
-          ) : recipe.watched && !busy ? null : (
-            <Body muted style={{ marginTop: 8 }}>
-              {busy
-                ? 'Working on it…'
-                : recipe.transcriptNote ??
-                  (canListen ? 'Not listened to yet.' : 'Listening to videos needs the installed app on Android.')}
-            </Body>
-          )}
-          {canListen && !busy && (
+          {recipe.source !== 'Photo' && (
             <Button
-              title={r ? (group.length > 1 ? `Make all ${group.length} again from the video` : 'Make it again from the video') : 'Try again'}
+              title={fromVideo ? 'Watch the video' : 'Open the page'}
+              icon={fromVideo ? 'play' : 'open-outline'}
+              variant="outline"
+              onPress={() => Linking.openURL(recipe.url)}
+              style={{ marginTop: 32 }}
+            />
+          )}
+
+          {fromVideo && (
+            <>
+            {/* Source material */}
+            <SectionHeader title="From the video" />
+            {recipe.watched && !recipe.transcript && !busy && (
+              <Body muted style={{ marginTop: 8 }}>
+                {recipe.transcriptNote ?? 'The AI watched the whole video, including any text on screen.'}
+              </Body>
+            )}
+            {recipe.transcript ? (
+              <Pressable onPress={() => setShowTranscript((v) => !v)}>
+                <Body muted style={{ fontStyle: 'italic', marginTop: 8 }} numberOfLines={showTranscript ? undefined : 4}>
+                  “{recipe.transcript}”
+                </Body>
+                <Label style={{ marginTop: 8 }}>{showTranscript ? 'Show less' : 'Show all'}</Label>
+              </Pressable>
+            ) : recipe.watched && !busy ? null : (
+              <Body muted style={{ marginTop: 8 }}>
+                {busy
+                  ? 'Working on it…'
+                  : recipe.transcriptNote ??
+                    (canListen ? 'Not listened to yet.' : 'Listening to videos needs the installed app on Android.')}
+              </Body>
+            )}
+            </>
+          )}
+          {(canListen || !fromVideo) && !busy && (
+            <Button
+              title={
+                r
+                  ? group.length > 1
+                    ? `Make all ${group.length} again from the ${origin}`
+                    : `Make it again from the ${origin}`
+                  : 'Try again'
+              }
               icon="refresh"
               variant="outline"
               onPress={r ? remake : onRelisten}
@@ -475,8 +509,23 @@ export function RecipeScreen({
           </Display>
         )}
         <View style={{ flexDirection: 'row', gap: 10 }}>
+          {r && (
+            <IconButton
+              name={recipe.favourite ? 'heart' : 'heart-outline'}
+              label={recipe.favourite ? 'Remove from favourites' : 'Add to favourites'}
+              onImage={!pastHero}
+              onPress={onToggleFavourite}
+            />
+          )}
           {r && !busy && <IconButton name="create-outline" label="Edit recipe" onImage={!pastHero} onPress={onEdit} />}
-          <IconButton name="play" label="Watch video" onImage={!pastHero} onPress={() => Linking.openURL(recipe.url)} />
+          {recipe.source !== 'Photo' && (
+            <IconButton
+              name={fromVideo ? 'play' : 'open-outline'}
+              label={fromVideo ? 'Watch video' : 'Open page'}
+              onImage={!pastHero}
+              onPress={() => Linking.openURL(recipe.url)}
+            />
+          )}
         </View>
       </View>
     </View>

@@ -91,6 +91,20 @@ async function tiktokBioLinks(handle: string): Promise<string[]> {
   return res.ok ? parseTikTokBioLinks(await res.text()) : [];
 }
 
+// A recipe site's page, for a link shared straight to the app: its recipe card, or else its text.
+export async function readRecipePage(url: string): Promise<LinkedRecipe | null> {
+  try {
+    const res = await fetchWithTimeout(url);
+    if (!res.ok) return null;
+    const finalUrl = res.url || url;
+    const html = await res.text();
+    const text = parseRecipeJsonLd(html) ?? pageText(html);
+    return text ? { url: finalUrl, text } : null;
+  } catch {
+    return null;
+  }
+}
+
 // Follows links until one leads to this recipe. Link-in-bio pages and blog home pages are searched for the
 // link whose title best matches the recipe.
 export async function findLinkedRecipe(urls: string[], hint: string): Promise<LinkedRecipe | null> {

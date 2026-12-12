@@ -7,9 +7,10 @@ export type ListFilter = {
   query: string;
   source: Source | null;
   tags: string[]; // a recipe must have all of them
+  favourites: boolean; // only favourites
 };
 
-export const EMPTY_FILTER: ListFilter = { query: '', source: null, tags: [] };
+export const EMPTY_FILTER: ListFilter = { query: '', source: null, tags: [], favourites: false };
 
 export function normalizeTag(tag: string): string {
   return tag
@@ -36,10 +37,11 @@ export function parseTerms(query: string): string[] {
 
 export type Match = { ingredientHits: string[] };
 
-// Every term must appear in the title, creator, tags or ingredients.
+// Every term must appear in the title, creator, tags, ingredients or your cooked-it notes.
 // Returns null when the recipe doesn't match, otherwise the ingredient lines the terms matched.
 export function matchRecipe(recipe: Recipe, filter: ListFilter): Match | null {
   if (filter.source && recipe.source !== filter.source) return null;
+  if (filter.favourites && !recipe.favourite) return null;
   const tags = recipe.tags ?? [];
   if (!filter.tags.every((t) => tags.includes(t))) return null;
 
@@ -49,7 +51,8 @@ export function matchRecipe(recipe: Recipe, filter: ListFilter): Match | null {
   for (const term of terms) {
     const inIngredients = ingredients.filter((line) => containsWord(line, term));
     inIngredients.forEach((line) => hits.add(line));
-    const elsewhere = [recipe.recipe?.title, recipe.author, ...tags].some((s) => s && containsWord(s, term));
+    const notes = (recipe.cooked ?? []).map((c) => c.note);
+    const elsewhere = [recipe.recipe?.title, recipe.author, ...tags, ...notes].some((s) => s && containsWord(s, term));
     if (!inIngredients.length && !elsewhere) return null;
   }
   return { ingredientHits: [...hits] };

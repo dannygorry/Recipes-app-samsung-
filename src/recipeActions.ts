@@ -1,6 +1,7 @@
-// Things done to a saved recipe from its page: finding swaps and adding it to the shopping list.
+// Things done to saved recipes: finding swaps and adding them to the shopping list.
 import { shoppingItems, suggestSwaps, withEachAI, type Swap } from './ai';
 import type { Book } from './import/pipeline';
+import { scaleIngredient } from './scale';
 import { getAIs } from './settings';
 import { addFromRecipe, linesToAdd, parseLineLocally, type ParsedLine, type ShoppingEntry } from './shopping';
 
@@ -38,4 +39,27 @@ export async function addToShopping(
     parsed = fresh.map(parseLineLocally);
   }
   return addFromRecipe(items(), recipe, parsed);
+}
+
+// Adds every ingredient of several recipes (at the servings each is set to), one recipe after another.
+// Lines a recipe already has on the list unticked aren't added again.
+export async function addRecipesToShopping(
+  book: Book,
+  items: () => ShoppingEntry[],
+  setItems: (items: ShoppingEntry[]) => void,
+  recipeIds: string[],
+): Promise<{ added: number; recipes: number }> {
+  let added = 0;
+  let recipes = 0;
+  for (const id of recipeIds) {
+    const r = book.get().find((x) => x.id === id);
+    if (!r?.recipe) continue;
+    const lines = r.recipe.ingredients.map((line) => scaleIngredient(line, r.scale ?? 1));
+    const result = await addToShopping(items, { id, title: r.recipe.title }, lines);
+    if (!result) continue;
+    setItems(result.items);
+    added += result.added;
+    recipes++;
+  }
+  return { added, recipes };
 }
